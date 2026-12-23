@@ -1,8 +1,18 @@
-// Turns the browser game's art, screens, palettes and music into C data for the ROM.
+// Builds the Game Boy Color data from the browser version.
+//
+// It loads web/art.js, engine.js and game.js with a stubbed-out browser, runs each scene, and
+// captures what ends up on screen: tiles, maps, palettes and the per-scanline colour changes.
+// Together with the sprites, font, lookup tables and music, these are written to gen/ as C.
+//
+// Usage: node conv.js [path to web/]
 const fs = require('fs'),
   path = require('path'),
   W = process.argv[2] || path.join(__dirname, 'web'),
   OUT = path.join(__dirname, 'gen');
+
+// --- load the browser game -----------------------------------------------
+// Just enough of a browser for the scripts to run. Math.random is seeded so that builds are
+// repeatable.
 const el = () => ({
   textContent: '',
   getContext: () => ({
@@ -44,6 +54,8 @@ const {
   } = G,
   state = G.getState();
 
+// --- helpers -------------------------------------------------------------
+// 64 pixels -> the hardware's 16-byte tile format (two bit planes)
 const planes = px => {
   const o = [];
   for (let y = 0; y < 8; y++) {
@@ -58,6 +70,8 @@ const planes = px => {
   }
   return o;
 };
+
+// Cut one 8x8 tile out of a wider image
 const sub = (px, w, tx, ty) => {
   const o = [];
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) o.push(px[(ty * 8 + y) * w + tx * 8 + x]);
@@ -65,6 +79,8 @@ const sub = (px, w, tx, ty) => {
 };
 const files = {},
   H = ['#ifndef ASSETS_H', '#define ASSETS_H', '#include <gb/gb.h>', '#include <stdint.h>'];
+
+// Add a C array to gen/as_<f>.c and declare it in assets.h
 const arr = (f, name, data, type = 'uint8_t') => {
   files[f] ??= [];
   files[f].push(
@@ -73,7 +89,7 @@ const arr = (f, name, data, type = 'uint8_t') => {
   H.push(`extern const ${type} ${name}[${data.length}];`);
 };
 
-// Font: plain 0-90, dim 91-181, bold 182-240, box corners and edges 241-248. All in tile bank 1.
+// --- font ----------------------------------------------------------------
 resetPPU();
 const FT = [],
   key = new Map(),
@@ -93,7 +109,7 @@ for (const i of [0, 1, 2, 32, 34, 64, 65, 66]) addF(ppu.B.map[i]);
 arr('font', 'font_tiles', FT.flatMap(planes));
 console.log('font tiles', FT.length);
 
-// Sprites. Bank 0: machinery and the kid. Bank 1: prizes (four tiles each, 8x16 order).
+// --- sprites and prize tiles ----------------------------------------------
 const obj = [],
   SPR = {};
 const up = (px, w, out) => {
@@ -129,8 +145,11 @@ arr(
   }),
 );
 
-// Screens: run the browser scene, then capture its tiles, map, and palette changes per scanline.
+// --- screens -------------------------------------------------------------
 const words = a => a.flatMap(v => [v & 255, v >> 8]);
+
+// Run the scanline hook over a frame and encode the changes in the format lcd_isr() reads
+// (see src/core.c). At most 8 colours can change per line; extras are moved a line earlier.
 function events(force = []) {
   // [first line] then per event: jump offset, scx, scy, colours x (index,lo,hi), next line
   const cp = new Uint16Array(32),
@@ -170,6 +189,8 @@ function events(force = []) {
   return { base, out, scy: rows[0].r.scy };
 }
 const shared = {}; // art tiles per screen
+
+// Capture the current screen. Font tiles are shared; anything else becomes this screen's art.
 function screen(name, { w = 20, h = 18, layer = ppu.B, force = [], art = [], keep = null } = {}) {
   const map = [],
     at = [];
@@ -213,6 +234,8 @@ const flush = name => {
 const changeScene = (n, ...a) => {
   enterScene(n, a);
 };
+// Each scene is entered with whatever state shows everything it can draw. Parts that change at
+// run time are blanked out here and filled in by the C code.
 changeScene('title');
 screen('title', { w: 32, force: [112, 128] });
 flush('title');
@@ -226,7 +249,7 @@ screen('how');
 shared.how.length || shared.how.push({ px: Array(64).fill(0) });
 flush('how');
 {
-  // hub: everything open, then locked cabinets and shelf stages as patches
+  // The arcade is captured several times to get the locked cabinets and shelf stages
   const own = state.own;
   for (let i = 0; i < 30; i++) own[i] = 1;
   changeScene('hub');
@@ -246,6 +269,7 @@ flush('how');
   own.fill(0);
   changeScene('hub');
   const [lm, la] = patch(7);
+
   arr('scr_hub', 'hub_lock_map', lm);
   arr('scr_hub', 'hub_lock_at', la);
   const grey = [...ppu.bp.slice(4, 8)];
@@ -322,6 +346,7 @@ screen('end');
 flush('end');
 
 // Tables
+// --- tables --------------------------------------------------------------
 arr(
   'home',
   'obj_pal',
@@ -386,7 +411,7 @@ arr(
   'int8_t',
 );
 
-// Music: hardware frequency registers, one row per eighth note.
+// --- music and effects ----------------------------------------------------
 const reg = f => Math.max(0, Math.min(2047, Math.round(2048 - 131072 / f))),
   wreg = f => Math.max(0, Math.round(2048 - 65536 / f)),
   SEMITONES = { C: 0, 'C#': 1, D: 2, E: 4, F: 5, 'F#': 6, G: 7, A: 9, Bb: 10, B: 11 };

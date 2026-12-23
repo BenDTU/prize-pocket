@@ -2,6 +2,8 @@
 // The prize market: live chart, price list and selling.
 #include "core.h"
 #define CHART_TILE_BASE 8
+
+// Each listing entry is a prize id, with bit 7 set for the gold variant
 static uint8_t listing[60], listing_count, selected, scroll_top, sell_qty, chart_delay, coin_frames,
     ticker_x, ticker_half;
 static const char *ticker_pos;
@@ -13,6 +15,7 @@ static uint8_t copies_of(uint8_t e) {
     return ENTRY_GOLD(e) ? progress.gold[ENTRY_ID(e)] : progress.own[ENTRY_ID(e)];
 }
 
+// Everything owned, with those that have spares first
 static void build_listing(void) {
     uint8_t p, i;
     listing_count = 0;
@@ -27,6 +30,8 @@ static void build_listing(void) {
         selected = listing_count ? listing_count - 1 : 0;
 }
 
+// Sell n copies one at a time, each sale lowering the price a little. It only changes the market,
+// so draw_hint() calls it for a quote and then restores the level.
 static uint32_t sale_value(uint8_t e, uint8_t n) {
     uint32_t s = 0;
     uint8_t id = ENTRY_ID(e);
@@ -39,6 +44,7 @@ static uint32_t sale_value(uint8_t e, uint8_t n) {
     return s;
 }
 
+// Price sample from `back` ticks ago (hist is a ring buffer)
 static uint8_t history_at(uint8_t id, uint8_t back) {
     uint8_t p = progress.history_head;
     if (back >= progress.history_len)
@@ -47,11 +53,13 @@ static uint8_t history_at(uint8_t id, uint8_t back) {
     return progress.hist[id][p];
 }
 
+// Compare now with four ticks ago
 static char trend_arrow(uint8_t id) {
     uint8_t a = history_at(id, 4), b = (uint8_t)((uint16_t)(progress.market_level[id] + 282) >> 2);
     return b > a + 2 ? '^' : b + 2 < a ? '_' : '=';
 }
 
+// Seven visible rows: name, spare count, price and trend
 static void draw_list(void) {
     uint8_t r, n, e, y, sty;
     char *p, c[2];
@@ -90,7 +98,9 @@ static void draw_list(void) {
     }
 }
 
-static void draw_detail(void) { // chart is drawn into 60 tiles in work RAM, then sent in one vblank
+// The chart and facts for the selected prize. The chart is drawn pixel by pixel into 60 tiles in
+// work RAM, then sent in one VBlank. Each tile row is two bytes, one per bit of the colour.
+static void draw_detail(void) {
     uint8_t e, id, i, n, y, v, lo = 52, hi = 87, mid, cy, py = 255, lx, a, z;
     int16_t pc;
     char *p;
@@ -173,6 +183,7 @@ static void draw_detail(void) { // chart is drawn into 60 tiles in work RAM, the
     vstage(BG_TILE_ADDR(CHART_TILE_BASE), 0, 64);
 }
 
+// The bottom two lines: the sale being set up, and what the buttons do
 static void draw_hint(void) {
     uint8_t e = listing[selected];
     char *p;
@@ -194,6 +205,7 @@ static void draw_hint(void) {
                DIM);
 }
 
+// Start the scrolling news line again from the current headline
 static void restart_ticker(void) {
     ticker_pos = ticker;
     clear_rect(BG, 0, 17, 32, 1);
@@ -204,6 +216,7 @@ static void restart_ticker(void) {
     market_ticked = market_has_news = 0;
 }
 
+// --- scene ---
 void market_enter(void) BANKED {
     uint8_t i, j;
     song(3);
@@ -227,6 +240,8 @@ void market_update(void) BANKED {
     uint8_t e = listing[selected], mx, id;
     if (shown_coins != progress.coins)
         money(BG, 0);
+
+    // Scroll the news line one pixel every other loop, writing the next character off-screen
     if (ticker_half ^= 1) {
         ticker_x++;
         next_band1 = ticker_x;
@@ -243,7 +258,7 @@ void market_update(void) BANKED {
             }
             put_tile(BG, ((ticker_x >> 3) + 21) & 31, 17, c - 32, TEXT_ATTR);
         }
-    } // the ticker line scrolls on its own
+    }
     if (market_ticked) {
         market_ticked = 0;
         sfx(FX_TICK);
@@ -252,6 +267,9 @@ void market_update(void) BANKED {
         chart_delay = 1;
         draw_list();
         draw_hint();
+
+        // Redraw the chart a few loops after the selection settles, so scrolling the list stays
+        // quick
     } else if (chart_delay && !--chart_delay)
         draw_detail();
     if (sell_qty) {
@@ -329,6 +347,7 @@ void market_update(void) BANKED {
     }
 }
 
+// A burst of coins after a sale
 void market_draw(void) BANKED {
     if (coin_frames) {
         uint8_t i, k = 24 - coin_frames;

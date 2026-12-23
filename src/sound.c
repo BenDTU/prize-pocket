@@ -1,6 +1,9 @@
-// Four real channels: lead, harmony (shared with effects), wave bass, noise.
+// Music and effects on the four hardware channels: pulse 1 plays the lead, pulse 2 the harmony
+// (effects borrow it), the wave channel the bass, and noise the drums.
 #include "core.h"
 
+// A song is 64 steps of one eighth note. Its tables hold ready-made frequency register values
+// (conv.js). `len` is the step length in 1/16ths of a frame.
 typedef struct {
     const uint16_t *lead, *arp, *bass;
     const uint8_t *hat;
@@ -18,6 +21,7 @@ static uint16_t time_acc, sfx_freq;
 static int8_t sfx_slide;
 static const uint8_t *sfx_next;
 
+// Power up the sound hardware and load the bass waveform
 void snd_init(void) NONBANKED {
     uint8_t i;
     NR52_REG = 0x80;
@@ -43,6 +47,7 @@ static void silence_music(void) {
     }
 }
 
+// Switch songs (0 = silence). Asking for the current song does not restart it.
 void song(uint8_t n) NONBANKED {
     if (n != current_song) {
         current_song = n;
@@ -53,6 +58,8 @@ void song(uint8_t n) NONBANKED {
     }
 }
 
+// Start an effect. It is a list of 7-byte rows: frame, kind (0 end, 1 tone, 2 noise), duty or
+// noise pitch, envelope, frequency low and high, pitch slide per frame.
 void sfx(uint8_t n) NONBANKED {
     if (!progress.sfx)
         return;
@@ -62,6 +69,7 @@ void sfx(uint8_t n) NONBANKED {
     sfx_slide = 0;
 }
 
+// Note k of the current chord's arpeggio; skipped while an effect is using the channel
 static void play_arpeggio(uint8_t k) {
     uint16_t f;
     if (sfx_active)
@@ -73,6 +81,7 @@ static void play_arpeggio(uint8_t k) {
     NR24_REG = 0x80 | f >> 8;
 }
 
+// One 60th of a second of effect and music playback
 static void sound_frame(void) {
     if (sfx_active) {
         if (sfx_slide) {
@@ -169,6 +178,7 @@ static void sound_frame(void) {
     }
 }
 
+// Catch up on any frames that passed, so music keeps its tempo if the game runs long
 void snd_sync(void) NONBANKED {
     uint8_t n = (uint8_t)sys_time - last;
     last = (uint8_t)sys_time;

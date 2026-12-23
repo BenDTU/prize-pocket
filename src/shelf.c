@@ -1,5 +1,5 @@
 #pragma bank 255
-// Prize reveal and the collection shelf.
+// Winning and collecting: the prize reveal and the shelf.
 #include "core.h"
 static uint8_t reveal_palette, completes_collection;
 static uint16_t ray_colours[3];
@@ -10,6 +10,9 @@ static void load_description(uint8_t i, char *t) {
     bcopy(BANK(as_desc), t, prize_desc[i], 19);
 }
 
+// --- prize reveal ---
+// Add the prize to the collection and pay any bonus: the machine's price for a new prize, and
+// ten times that for completing its set.
 void get_enter(void) BANKED {
     uint8_t id = won_id, g = won_gold, shelf_set = id / 10, nu = !owned_count(id),
             n0 = total_found(), full = set_found(shelf_set) == 10, i, done, op = 0;
@@ -78,6 +81,7 @@ void get_enter(void) BANKED {
     print_centred(BG, 16, text_buf, DIM);
 }
 
+// Rotate the colours of the background rays
 void get_update(void) BANKED {
     if (!((uint8_t)scene_frames & 7)) {
         uint8_t i, k = (uint8_t)((scene_frames >> 3) % 3);
@@ -93,6 +97,7 @@ void get_update(void) BANKED {
     }
 }
 
+// The prize drops in with a bounce, then sparkles circle it
 void get_draw(void) BANKED {
     uint8_t i, y = 32;
     if (scene_frames < 30)
@@ -108,8 +113,11 @@ void get_draw(void) BANKED {
     }
 }
 
+// --- shelf ---
+// One set of ten per page; `cursor` is the position on it (two rows of five)
 static uint8_t shelf_set, cursor;
 
+// Recolour every visible pixel of n tiles to colour c, for prizes not yet found
 static void make_silhouette(uint8_t *p, uint8_t n, uint8_t c) {
     n <<= 3;
     while (n--) {
@@ -117,8 +125,9 @@ static void make_silhouette(uint8_t *p, uint8_t n, uint8_t c) {
         *p++ = c & 1 ? v : 0;
         *p++ = c & 2 ? v : 0;
     }
-} // silhouette
+}
 
+// Details of the prize under the cursor
 static void draw_info(void) {
     uint8_t id = shelf_set * 10 + cursor, n = owned_count(id), i,
             at = n ? (progress.gold[id] ? 6 : prize_pal[id]) : 7;
@@ -151,6 +160,7 @@ static void draw_info(void) {
         print_text(BG, 1, 15, "Still in the crane", PLAIN);
 }
 
+// The set's name and progress, and its ten prizes
 static void draw_shelf_page(void) {
     uint8_t i, j, n = set_found(shelf_set), id = shelf_set * 10;
     char *p;

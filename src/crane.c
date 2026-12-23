@@ -1,6 +1,13 @@
 #pragma bank 255
-// The crane. Positions are 9.7 fixed point pixels: x across, g depth on the floor, h height of the
-// claw.
+// The crane.
+//
+// Positions are 9.7 fixed point pixels (FIXED(1) == 128): claw_x runs across, claw_depth into the
+// cabinet (down the screen), and claw_height above the floor. One round goes through the phases
+//
+//   IDLE -> MOVE -> DROP -> CLOSE -> LIFT -> CARRY -> OPEN -> IDLE, or the prize reveal
+//
+// How well the claw holds is decided once, as it closes (resolve_grab). A weak grip picks the
+// point of the journey home at which the prize will slip.
 #include "core.h"
 #define FIXED(n) ((int16_t)((n) * 128))
 #define FLOOR_ROW 7
@@ -8,35 +15,50 @@
 
 enum { IDLE, MOVE, DROP, CLOSE, LIFT, CARRY, OPEN };
 
+// phase_frames counts loops since the phase began. `grip` and `cd0` are unused.
 static uint8_t phase, machine, first_prize, grip, perfect_grab, has_moved, prize_won,
     won_by_bounce_in, dropped, hover_id, jitter, early_by, cd0;
 static uint16_t phase_frames, time_left;
 static int16_t claw_x, claw_depth, claw_height, speed_x, speed_depth, swing_offset, swing_speed;
+
+// Journey progress, 0..256, at which the held prize falls (999 = never)
 static uint16_t slip_point;
 static uint8_t holding, falling;
 static Pit held_prize, falling_prize;
 static uint8_t target_index, target_distance;
+
+// A falling prize: position, speed, bounce count, and whether it is heading into the chute
 static int16_t fall_x, fall_depth, fall_height, fall_speed;
 static uint8_t bounces, over_chute;
+
+// The straight line back to the chute, with 8 extra bits of precision
 static int32_t carry_x, carry_depth, carry_step_x, carry_step_depth;
 static uint8_t carry_steps, carry_step;
+
+// Each of the three machines has its own converted screen
 static const uint8_t *const machine_maps[3] = {crane0_map, crane1_map, crane2_map};
 static const uint8_t *const machine_attrs[3] = {crane0_at, crane1_at, crane2_at};
 static uint8_t map_bank;
 static const char *const weight_names[4] = {"LIGHT", "MEDIUM", "HEAVY", "VERY HEAVY"};
+
+// Grip lost to weight, by rarity (in 256ths)
 static const uint8_t rarity_penalty[4] = {0, 15, 33, 51};
 
+// Two lines in the bottom panel
 static void set_message(const char *a, const char *b) {
     clear_rect(WN, 1, 1, 18, 2);
     print_text(WN, 1, 1, a, PLAIN);
     print_text(WN, 1, 2, b, DIM);
 }
 
+// Tiles taken up by the chute, where no prize may rest
 static uint8_t in_chute_area(uint8_t tx, uint8_t ty) {
     return tx < 5 && ty > 9;
 }
 
-static void redraw_pit(void) { // resting prizes are background tiles; nearer rows are drawn last
+// Resting prizes are background tiles, so they cost no sprites. Nearer rows are drawn last and
+// overlap the ones behind.
+static void redraw_pit(void) {
     uint8_t ty, i, j, n = progress.npit[machine];
     Pit *p;
     maprect(map_bank, machine_maps[machine] + 140, machine_attrs[machine] + 140, 0, FLOOR_ROW, 20,
@@ -51,6 +73,8 @@ static void redraw_pit(void) { // resting prizes are background tiles; nearer ro
             }
 }
 
+// Refill a crane that has fewer than 10 prizes. Rarer prizes are placed away from the chute, at
+// most one epic at a time. Returns 1 if anything was added.
 static uint8_t restock(void) {
     uint8_t n = progress.npit[machine], i, r, rar, id, tx, ty, ep = 0, c;
     uint16_t k;
@@ -61,6 +85,7 @@ static uint8_t restock(void) {
         if (prize_rar[progress.pit[machine][i].id] == 3)
             ep = 1;
     for (k = 0; n < PITMAX && k < 400; k++) {
+        // Rarity odds out of 256: epic 9, rare 29, uncommon 72, common 146
         r = rand();
         rar = r < 9 ? 3 : r < 38 ? 2 : r < 110 ? 1 : 0;
         if (rar == 3 && ep)
@@ -74,6 +99,8 @@ static uint8_t restock(void) {
         }
         if (in_chute_area(tx, ty))
             continue;
+
+        // Keep prizes apart, allowing tighter rows if space is hard to find
         c = k < 150 ? 2 : 1;
         for (i = 0, p = progress.pit[machine]; i < n; i++, p++) {
             int8_t dx = p->col - tx, dy = p->row - ty;
@@ -82,6 +109,8 @@ static uint8_t restock(void) {
         }
         if (i < n)
             continue;
+
+        // 40% of the time, prefer a prize the player does not own yet
         c = (uint8_t)rand() < 102;
         for (i = 0; i < 60; i++) {
             id = first_prize + random_below(10);
@@ -102,6 +131,7 @@ static uint8_t restock(void) {
     return 1;
 }
 
+// Wait for the next play. A player with under $10 and nothing to sell is given $30.
 static void go_idle(const char *note) {
     char *p;
     phase = IDLE;
@@ -122,8 +152,9 @@ static void go_idle(const char *note) {
     money(WN, 1);
 }
 
-static uint8_t
-find_target(void) { // nearest prize under the claw; tbest is its index, tdist the squared distance
+// Find the nearest prize under the claw. Sets target_index and target_distance (distance squared
+// / 4) and returns 0 if nothing is in reach. Depth distance counts for more than sideways.
+static uint8_t find_target(void) {
     uint8_t i, n = progress.npit[machine];
     int16_t cx = (claw_x + swing_offset) >> 6, cg = claw_depth >> 6;
     uint16_t best = 576;
@@ -148,11 +179,13 @@ find_target(void) { // nearest prize under the claw; tbest is its index, tdist t
     return 1;
 }
 
+// Damped pendulum: the claw lags behind the cart when `push` accelerates it
 static void swing(int16_t push) {
     swing_speed -= ((swing_offset * 6) >> 8) + ((swing_speed * 9) >> 8) + push;
     swing_offset += swing_speed;
 }
 
+// --- scene ---
 void crane_enter(void) BANKED {
     machine = sel_machine;
     first_prize = machine * 10;
@@ -186,6 +219,8 @@ void crane_enter(void) BANKED {
     go_idle(0);
 }
 
+// Let go of the held prize. `chute` is set when this is the deliberate drop at the end. A prize
+// that slips while over the chute area still wins (the "lucky drop").
 static void release_prize(uint8_t chute) {
     falling_prize = held_prize;
     fall_x = claw_x + swing_offset;
@@ -200,6 +235,8 @@ static void release_prize(uint8_t chute) {
     jitter = 0;
 }
 
+// Gravity, up to two bounces, then settle on the nearest free tile. A prize over the chute is
+// steered into it instead.
 static void update_falling(void) {
     uint8_t i, tx, ty, n;
     fall_speed += 20;
@@ -249,6 +286,7 @@ static void update_falling(void) {
     }
 }
 
+// `p` is journey progress, 0..256. The prize jitters shortly before it goes.
 static void check_slip(uint8_t p) {
     if (!holding)
         return;
@@ -262,6 +300,7 @@ static void check_slip(uint8_t p) {
     jitter = slip_point < 256 && slip_point - p < 38 ? (uint8_t)(phase_frames >> 1) & 1 : 0;
 }
 
+// Decide what the closing claw has caught. `q` says whether a prize is within reach.
 static void resolve_grab(uint8_t q) {
     int16_t v;
     uint8_t i, n;
@@ -274,6 +313,10 @@ static void resolve_grab(uint8_t q) {
         return;
     }
     held_prize = progress.pit[machine][target_index];
+
+    // Grip strength in 256ths: a base of 87, plus accuracy (acc_tab), plus a timing bonus or
+    // penalty, minus weight, plus a bonus for a completed set, plus or minus some luck.
+    // Below 174 the prize will slip somewhere on the way.
     v = 87 + acc_tab[target_distance] +
         (perfect_grab   ? 51
          : early_by > 8 ? -36
@@ -299,6 +342,7 @@ static void resolve_grab(uint8_t q) {
     set_message(perfect_grab ? "PERFECT GRIP!" : v > 192 ? "GOT IT!" : "HOLD ON...", text_buf);
 }
 
+// Integer square root, rounded down
 static uint8_t int_sqrt(uint16_t v) {
     uint8_t r = 0;
     while ((uint16_t)(r + 1) * (r + 1) <= v)
@@ -306,6 +350,7 @@ static uint8_t int_sqrt(uint16_t v) {
     return r;
 }
 
+// Called every loop: falling prize, cabinet lights, then whatever the current phase needs
 void crane_update(void) BANKED {
     uint8_t q, c = set_cost[machine];
     int16_t ox;
@@ -329,6 +374,7 @@ void crane_update(void) BANKED {
     if (phase == IDLE && shown_coins != progress.coins)
         money(WN, 1);
     switch (phase) {
+    // Waiting for A (pay and play) or B (leave)
     case IDLE:
         swing(0);
         if (PRESSED(J_B)) {
@@ -361,6 +407,8 @@ void crane_update(void) BANKED {
             set_message(q ? "RESTOCKED!" : "GO!", "A:DROP CLAW");
         }
         break;
+
+    // Player steers for up to 20 seconds (time_left is in frames)
     case MOVE:
         ox = speed_x;
         if (held & J_RIGHT)
@@ -408,6 +456,8 @@ void crane_update(void) BANKED {
                 sfx(FX_CREAK);
         }
         time_left--;
+
+        // Describe the prize under the claw, redrawing only when it changes
         if (has_moved && !((uint8_t)phase_frames & 3)) {
             uint8_t k = 255;
             if (find_target()) {
@@ -454,6 +504,9 @@ void crane_update(void) BANKED {
             set_message("", "A:GRAB NOW");
         }
         break;
+
+    // The claw descends. A second press of A closes it early; closing just above a prize
+    // (early_by <= 8 pixels) is a "perfect" grip.
     case DROP:
         swing(0);
         swing_offset -= swing_offset >> 6;
@@ -475,12 +528,16 @@ void crane_update(void) BANKED {
             }
         }
         break;
+
+    // Pause while the jaws shut
     case CLOSE:
         if (phase_frames > 22) {
             phase = LIFT;
             phase_frames = 0;
         }
         break;
+
+    // Rise, then plan the trip back to the chute
     case LIFT:
         claw_height += 77;
         swing(0);
@@ -502,6 +559,8 @@ void crane_update(void) BANKED {
             carry_step_depth = (((int32_t)FIXED(104) - claw_depth) << 8) / carry_steps;
         }
         break;
+
+    // Travel home, then wait for the swinging to settle before opening
     case CARRY:
         if (carry_step < carry_steps) {
             carry_step++;
@@ -527,6 +586,8 @@ void crane_update(void) BANKED {
             }
         }
         break;
+
+    // Result: a win goes to the reveal screen, otherwise back to IDLE
     case OPEN:
         swing(0);
         if (phase_frames > 24 && !falling) {
@@ -546,6 +607,7 @@ void crane_update(void) BANKED {
     }
 }
 
+// Claw, cart, cable (slanted when the claw swings), prizes in the air and the claw's shadow
 void crane_draw(void) BANKED {
     int16_t cx = (claw_x + swing_offset + 64) >> 7, gx = (claw_x + 64) >> 7, gy = claw_depth >> 7,
             top = gy - 14 - (claw_height >> 7), y;

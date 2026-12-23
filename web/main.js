@@ -1,5 +1,6 @@
-// Input, sizing and the 59.73 Hz clock.
+// Start-up: keyboard, touch and gamepad input, screen sizing, and the 59.73 Hz clock.
 {
+  // Keyboard -> handheld buttons
   const KEYS = {
     ArrowUp: 'up',
     ArrowDown: 'down',
@@ -20,6 +21,8 @@
     ShiftRight: 'select',
     ShiftLeft: 'select',
   };
+
+  // On-screen buttons light up when pressed by any input
   const el = {};
   document.querySelectorAll('[data-k]').forEach(b => (el[b.dataset.k] = b));
   const pad_ = document.getElementById('pad'),
@@ -61,6 +64,8 @@
     for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'])
       b.addEventListener(n, () => up(k));
   }
+
+  // The touch d-pad is eight-way: diagonals steer the crane
   const dirs = e => {
     const r = pad_.getBoundingClientRect(),
       x = (e.clientX - r.left) / r.width - 0.5,
@@ -99,6 +104,8 @@
     canvas.focus();
     audioOn();
   });
+
+  // Gamepads are polled once per frame
   let gp = {};
   const gamepad = () => {
     let g;
@@ -127,6 +134,8 @@
 
   const root = document.documentElement,
     shell = document.querySelector('.shell');
+
+  // Scale by whole device pixels only, so every LCD dot is the same size
   function fit() {
     // whole device pixels only, so every LCD dot is the same size
     const W = innerWidth,
@@ -145,7 +154,7 @@
   addEventListener('resize', fit);
   fit();
   {
-    // page ground: prize silhouettes, tone on tone
+    // Page background: prize silhouettes, tone on tone
     const c = document.createElement('canvas');
     c.width = c.height = 96;
     const g = c.getContext('2d');
@@ -166,6 +175,8 @@
       document.body.style.setProperty('--bag', `url(${c.toDataURL()})`);
     } catch {}
   }
+
+  // Load the newest save available, then run game steps at a fixed rate whatever the display does
   function boot(d) {
     let s = null;
     try {
@@ -197,6 +208,8 @@
     };
     requestAnimationFrame(frame);
   }
+
+  // Pause sound and save when the tab is hidden
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       all();

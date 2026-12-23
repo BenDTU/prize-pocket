@@ -1,10 +1,17 @@
 #pragma bank 255
 // Market movement and the battery save (two checksummed copies, plus the cartridge clock).
+//
+// Each prize's market_level is the logarithm of price / base price in 8.8 fixed point: 0 is the
+// normal price, limited to -282..333 (about a third to 3.7 times).
 #include "core.h"
 #include <stddef.h>
+
+// Cartridge (MBC3) registers: clock latch, RAM bank / clock register select, and the save RAM
 #define RTC_LATCH (*(volatile uint8_t *)0x6000)
 #define RTC_SEL (*(volatile uint8_t *)0x4000)
 #define SRAM ((volatile uint8_t *)0xA000)
+
+// Headlines for events that move a whole set: up and down for each
 static const char *const set_news[6] = {
     "FOODIES GO WILD! Snack prices are up",       "EVERYONE IS FULL. Snack prices are down",
     "CRITTER CRAZE! Animal plush prices are up",  "PLUSH SHELVES OVERFLOW. Critter prices are down",
@@ -14,6 +21,10 @@ static int16_t clamp_level(int16_t v) {
     return v < -282 ? -282 : v > 333 ? 333 : v;
 }
 
+// One step of the market, every 8 seconds or so. There is at most one news event at a time: it
+// pulls a set, or a single prize, towards event_goal for several ticks. Everything else drifts
+// back to normal, pushed around by a trend shared within each set and by noise that grows with
+// rarity.
 void market_tick(void) BANKED {
     uint8_t i, k, up;
     int16_t g, *x = progress.market_level;
@@ -24,6 +35,9 @@ void market_tick(void) BANKED {
             strcpy(ticker, "The market has settled down.");
             market_has_news = 1;
         }
+
+        // About an 11% chance of news: 55% of it about a set, the rest about one prize,
+        // preferably one the player owns
     } else if ((uint8_t)rand() < 28) {
         if ((uint8_t)rand() < 140) {
             do
@@ -75,6 +89,7 @@ void market_tick(void) BANKED {
     }
 }
 
+// Start a new save: $60, and enough market history to draw a chart
 void fresh(void) BANKED {
     uint8_t i;
     memset(&progress, 0, sizeof(progress));
@@ -92,6 +107,9 @@ void fresh(void) BANKED {
 
 #define SAVE_BODY_SIZE offsetof(Save, hist)
 
+// --- saving ---
+// SRAM layout: copy 1 at 0xA000, copy 2 at 0xA400, price history (not checksummed) at 0xA800.
+// Writing two copies means a power cut during a save cannot lose both.
 static uint16_t checksum(void) {
     uint16_t s = 0x1234, n = SAVE_BODY_SIZE - 2;
     const uint8_t *p = (uint8_t *)&progress;
@@ -105,6 +123,7 @@ static uint8_t rtc_read(uint8_t r) {
     return SRAM[0];
 }
 
+// Latch the cartridge clock into t (seconds, minutes, hours, days) and make sure it is running
 static void read_clock(uint8_t *t) {
     uint8_t i;
     RTC_LATCH = 0;
@@ -130,6 +149,8 @@ void save(void) BANKED {
     DISABLE_RAM;
 }
 
+// Take the first copy with a valid checksum, or start a new game. Then run the market forward
+// for the time the game was off (one tick per 8 seconds, at most 48).
 void load(void) BANKED {
     uint8_t c, i, n = 0, t[4];
     ENABLE_RAM;

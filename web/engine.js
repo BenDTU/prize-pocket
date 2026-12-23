@@ -1,9 +1,10 @@
-// A small picture unit with handheld limits: 160x144, 8 background + 8 sprite palettes of
-// 15-bit colour, 512 background tiles, 40 sprites, 10 sprites per scanline.
+// '#rrggbb' -> 15-bit colour (5 bits each, red lowest)
 const rgb15 = h => {
   const n = parseInt(h.slice(1), 16);
   return ((n >> 19) & 31) | (((n >> 11) & 31) << 5) | (((n >> 3) & 31) << 10);
 };
+
+// Blend two 15-bit colours; t = 0 gives a, t = 1 gives b
 const mixColour = (a, b, t) => {
   let o = 0;
   for (let s = 0; s < 15; s += 5) {
@@ -32,6 +33,8 @@ const ppu = {
   cache: new Map(),
   nO: 0,
 };
+
+// Table from 15-bit colour to screen pixel, rebuilt when the fade level changes
 const lut = new Uint32Array(32768);
 let lutFade = null;
 function buildLut(f) {
@@ -54,6 +57,8 @@ const canvas = document.getElementById('lcd'),
 const linePalettes = new Uint16Array(32),
   lineIdx = new Uint8Array(160),
   linePri = new Uint8Array(160);
+
+// Draw one frame, a scanline at a time
 function renderFrame() {
   if (lutFade !== ppu.fade) buildLut(ppu.fade);
   linePalettes.set(ppu.bp);
@@ -101,6 +106,7 @@ function renderFrame() {
   }
   canvasContext.putImageData(frameImage, 0, 0);
 }
+
 // --- tiles -------------------------------------------------------------
 function resetPPU() {
   ppu.nT = 1;
@@ -116,6 +122,8 @@ function resetPPU() {
   ppu.hb = null;
   ppu.oam = [];
 }
+
+// Store a tile and return its number; identical tiles share one
 function addTile(px) {
   const k = Array.prototype.join.call(px, '');
   let id = ppu.cache.get(k);
@@ -127,6 +135,8 @@ function addTile(px) {
   }
   return id;
 }
+
+// Set aside n blank tiles whose pixels will be drawn into directly
 const reserveTiles = n => {
   const s = ppu.nT;
   ppu.nT += n;
@@ -138,6 +148,8 @@ const putTile = (L, x, y, id, at = 7) => {
   L.map[i] = id;
   L.at[i] = at;
 };
+
+// The tile for one character. Styles: 0 plain, 1 bold with shadow, 2 dim, 3 inverse.
 function glyph(ch, sty) {
   // 0 plain, 1 bold with shadow, 2 dim, 3 inverse
   const k = 'g' + sty + ch;
@@ -171,6 +183,8 @@ const drawCentred = (L, y, s, at, sty) => drawText(L, (20 - s.length) >> 1, y, s
 const fillTiles = (L, x, y, w, h, id = 0, at = 7) => {
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) putTile(L, x + i, y + j, id, at);
 };
+
+// A rounded, bordered panel
 function drawBox(L, x, y, w, h, at = 7) {
   const t = (ex, ey) => {
     const p = new Uint8Array(64);
@@ -194,6 +208,8 @@ function drawBox(L, x, y, w, h, at = 7) {
         at,
       );
 }
+
+// A drawing surface in tiles. Draw freely, then to() cuts it into tiles, one palette per tile.
 class Picture {
   // draw freely, then cut into deduplicated tiles with one palette each
   constructor(w, h, pal = 7) {
@@ -264,7 +280,8 @@ class Picture {
         putTile(L, x + i, y + j, addTile(this.cut(i, j)), this.a[j * this.w + i]);
   }
 }
-// EPX scaling keeps curves smooth when art is shown at double size.
+
+// EPX scaling keeps curves smooth when art is shown at double size
 function upscale2x(px, w) {
   const h = px.length / w,
     o = new Array(w * h * 4),
@@ -284,6 +301,7 @@ function upscale2x(px, w) {
     }
   return o;
 }
+
 // --- palettes and sprites ----------------------------------------------
 const setPalette = (P, i, cols) =>
   cols.forEach((c, k) => {
@@ -292,6 +310,8 @@ const setPalette = (P, i, cols) =>
 const setPrizePalettes = bg => PRIZE_PALETTES.forEach((p, i) => setPalette(ppu.bp, i, [bg, ...p]));
 PRIZE_PALETTES.forEach((p, i) => setPalette(ppu.op, i, ['#000000', ...p]));
 setPalette(ppu.op, 7, ['#000000', '#282838', '#a0a8b8', '#f8f8f8']);
+
+// Pixels -> 8x16 sprite tiles; returns the first tile number
 function uploadSprite(px, w, at) {
   // pixels -> 8x16 objects, returns first tile index
   const s = at ?? ppu.nO;
@@ -308,6 +328,8 @@ function uploadSprite(px, w, at) {
     }
   return s;
 }
+
+// Upload all the art once at start-up. SPRITES.big is reused for whichever prize was just won.
 const SPRITES = {};
 for (const k in ART) {
   const px = bits(ART[k][1], ART[k][0]);
@@ -340,6 +362,8 @@ const loadBig = id => uploadSprite(upscale2x(PRIZES[id].px, 16), 32, SPRITES.big
 
 // --- sound: two pulses, a wave channel and noise -------------------------
 const audio = { ctx: null, next: 0, step: 0, song: null, music: true, sfx: true };
+
+// Browsers only allow sound after a key press or tap, so this is called from the input handlers
 function audioOn() {
   if (audio.ctx) {
     if (audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
@@ -390,6 +414,8 @@ function audioOn() {
   audio.nb = b;
   audio.next = c.currentTime + 0.1;
 }
+
+// Note names such as 'F#5' -> frequency in Hz (numbers pass through)
 const SEMITONES = {
   C: 0,
   'C#': 1,
@@ -417,6 +443,8 @@ function applyEnvelope(g, t, v, len) {
     g.gain.setValueAtTime(Math.round(v * (1 - (i / n) * 0.8) * 15) / 15, t + (len * i) / n);
   g.gain.setValueAtTime(0, t + len);
 }
+
+// Play one note on a pulse or wave voice, optionally sliding to a second pitch
 function tone(bus, w, f, t, len, v, f2) {
   const o = audio.ctx.createOscillator(),
     g = audio.ctx.createGain();
@@ -439,6 +467,9 @@ function noise(bus, t, len, v, rate) {
   s.start(t);
   s.stop(t + len + 0.02);
 }
+
+// Songs are 64 eighth notes: a written melody ('.' rest, '-' hold), one chord per bar of eight
+// that drives the bass and arpeggio, and a drum pattern (x closed hat, s snare)
 const CHORDS = {
   C: ['C', 'E', 'G'],
   Am: ['A', 'C', 'E'],
@@ -490,6 +521,8 @@ function playSong(n) {
     if (audio.ctx) audio.next = audio.ctx.currentTime + 0.08;
   }
 }
+
+// Schedule the notes due in the next 120 ms
 function updateMusic() {
   if (!audio.ctx || audio.ctx.state !== 'running') return;
   const s = audio.song,
@@ -532,7 +565,9 @@ function updateMusic() {
     audio.next += e;
   }
 }
-// Each effect: [wave, note, start, length, volume, slide-to]
+
+// Sound effects. Each step is [wave or 'n' for noise, note, start, length, volume, slide-to].
+// The three jingles are written as melodies instead.
 const EFFECTS = {
   move: [['50', 'E5', 0, 0.04, 0.25]],
   ok: [

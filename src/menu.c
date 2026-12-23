@@ -1,6 +1,10 @@
 #pragma bank 255
-// Title, how to play, the arcade floor and the ending.
+// The simpler screens: title, how to play, the arcade floor (with the options menu) and the
+// ending.
 #include "core.h"
+
+// --- title ---
+// A random rare or epic prize hangs from the claw
 static uint8_t title_prize;
 
 void title_enter(void) BANKED {
@@ -18,6 +22,7 @@ void title_enter(void) BANKED {
     }
 }
 
+// The two belts of prizes scroll in opposite directions
 void title_update(void) BANKED {
     uint8_t b = (uint8_t)(scene_frames / 3);
     next_band1 = b;
@@ -41,6 +46,8 @@ void title_draw(void) BANKED {
     draw_prize(title_prize, 0, 132, y + 7);
 }
 
+// --- how to play ---
+// Also the welcome for a new save, when it cannot be skipped with B
 static uint8_t how_page;
 static const uint8_t how_prizes[4][2] = {{0, 21}, {10, 24}, {9, 29}, {4, 26}};
 
@@ -106,11 +113,14 @@ void how_draw(void) BANKED {
     draw_prize(how_prizes[how_page][1], 0, 134, 13 - b);
 }
 
+// --- arcade floor ---
+// A 256 pixel wide room with five booths, 48 pixels apart. kid_x is 12.4 fixed point.
 static int16_t kid_x = 26 << 4;
 static uint8_t booth, walk_frames, facing_left, options_open, option, confirm_erase;
 static const char *const booth_names[5] = {"SNACK SHACK", "CRITTER COVE", "COSMIC CLAW",
                                            "PRIZE SHELF", "MARKET"};
 
+// The bottom panel: the booth the player is standing at
 static void draw_booth_label(void) {
     char *p;
     uint8_t n;
@@ -143,6 +153,7 @@ static void draw_booth_label(void) {
     money(WN, 1);
 }
 
+// Grey out locked cranes and fill the shelf booth according to how many prizes have been found
 void hub_enter(void) BANKED {
     uint8_t i, n;
     song(1);
@@ -169,6 +180,7 @@ void hub_enter(void) BANKED {
     hub_just_entered = 1;
 }
 
+// --- options ---
 static void draw_options(void) {
     static const char *const t[5] = {"HOW TO PLAY", "MUSIC   ", "SOUND   ", "ERASE SAVE", "BACK"};
     uint8_t i;
@@ -251,6 +263,7 @@ static void update_options(void) {
     }
 }
 
+// Walk, scroll the room to follow, and enter booths or open the options
 void hub_update(void) BANKED {
     uint8_t s;
     int16_t c;
@@ -323,6 +336,7 @@ void hub_draw(void) BANKED {
                      17 + (sine((uint8_t)scene_frames >> 1 & 31) >> 5), 1);
 }
 
+// --- all thirty found ---
 void end_enter(void) BANKED {
     char *p;
     song(1);
@@ -348,6 +362,7 @@ void end_update(void) BANKED {
         next_scene = S_HUB;
 }
 
+// Three rows of prizes parading in alternating directions
 void end_draw(void) BANKED {
     uint8_t r, i, b = (uint8_t)(scene_frames / 192) << 2, h = (uint8_t)((scene_frames >> 1) % 192);
     for (r = 0; r < 3; r++)

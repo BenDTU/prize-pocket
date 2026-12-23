@@ -1,6 +1,16 @@
-// Home bank: display timing, palettes, maps, sprites, input and the main loop.
+// The engine, in the home bank: display timing, palettes, maps, sprites, input, the main loop,
+// and a few game rules that several banks share.
+//
+// A frame works like this:
+//   1. update() and draw() change copies in work RAM, never video memory.
+//   2. commit() sets `ready` and waits.
+//   3. vblank_isr() copies what changed to video memory and clears `ready`.
+//
+// To show more colours than the hardware's 8 background palettes, lcd_isr() rewrites palette
+// entries between scanlines, driven by the `events` byte stream.
 #include "core.h"
 
+// Game-wide state, described in core.h
 Save progress;
 uint8_t T8, scene, next_scene, sel_machine, won_id, won_gold, won_by_bounce, first_visit,
     hub_just_entered;
@@ -16,19 +26,35 @@ static uint16_t market_timer;
 const uint8_t set_cost[3] = {10, 25, 60}, set_need[3] = {0, 7, 16};
 const char *const set_name[3] = {"SNACK SHACK", "CRITTER COVE", "COSMIC CLAW"};
 
+// Palette event stream, produced by conv.js:
+//   first line number,
+//   then per event: jump offset ((8 - colours) * 7), scroll x, scroll y,
+//                   three bytes per colour (palette index | 0x80, low, high),
+//                   line number of the next event (255 = none)
+// The jump offset skips into the unrolled loop in lcd_isr() so an event with fewer than eight
+// colours takes no extra time.
 #define EVENTS_MAX 424
-static uint8_t events[EVENTS_MAX],
-    events_full[EVENTS_MAX]; // palette events: live copy and full-brightness original
+static uint8_t events[EVENTS_MAX], events_full[EVENTS_MAX];
+
+// Next byte lcd_isr() will read
 uint8_t *event_ptr;
+
+// The scroll x byte inside up to two events, so a scene can scroll a horizontal band
 static uint8_t *band1_ptr, *band2_ptr;
+
+// Set by commit(); everything below is applied in VBlank only while it is set
 static volatile uint8_t ready, frames;
 static uint8_t scroll_x, scroll_y, window_y, obj_colours_dirty;
+
+// Changed rows of each map (first > last means none), and a pending tile upload
 static uint8_t dirty_first[2], dirty_last[2], upload_blocks, upload_vram_bank;
 static uint16_t upload_dest;
+
+// Sprites are built in one of two buffers while the hardware shows the other
 static uint8_t *oam, oam_count, oam_last_count[2], oam_buffer;
 
 // Fires at the start of a line, waits for hblank, then writes scroll and up to eight colours for
-// the next line.
+// the next line. Written in assembly because it has only a few microseconds.
 void lcd_isr(void) NAKED {
     // clang-format off
 __asm
@@ -89,6 +115,7 @@ __endasm;
 }
 ISR_VECTOR(VECTOR_STAT, lcd_isr)
 
+// Copy 64 bytes of palette data to the background (port 0x69) or sprite (0x6B) registers
 static void palcopy(const uint8_t *s,
                     uint8_t port) NAKED { // 64 bytes to BCPD (0x69) or OCPD (0x6B)
     s;
@@ -115,6 +142,7 @@ __endasm;
     // clang-format on
 }
 
+// Hardware block copy into video memory, in units of 16 bytes
 static void gdma(uint16_t src, uint16_t dst, uint8_t blocks) {
     rHDMA1 = src >> 8;
     rHDMA2 = (uint8_t)src;
@@ -123,6 +151,8 @@ static void gdma(uint16_t src, uint16_t dst, uint8_t blocks) {
     rHDMA5 = blocks - 1;
 }
 
+// Runs once per frame: restart the palette events, then apply pending changes. Changed window
+// rows that do not fit the time budget wait for the next frame.
 static void vblank_isr(void) NONBANKED {
     uint8_t left = 40, r, y; // map budget in rows x 2 banks
     if (ready) {
@@ -180,6 +210,7 @@ static void vblank_isr(void) NONBANKED {
 }
 
 // --- maps ---
+// Widen the range of rows that need copying to video memory
 void dirty(uint8_t L, uint8_t y0, uint8_t y1) NONBANKED {
     if (y0 < dirty_first[L])
         dirty_first[L] = y0;
@@ -187,6 +218,8 @@ void dirty(uint8_t L, uint8_t y0, uint8_t y1) NONBANKED {
         dirty_last[L] = y1;
 }
 
+// Set one map cell. `at` is the hardware attribute byte (palette, tile bank, flips, priority).
+// Map entries are stored XOR 0x80 because of how background tiles are addressed.
 void put_tile(uint8_t L, uint8_t x, uint8_t y, uint8_t slot, uint8_t at) NONBANKED {
     uint16_t i = (uint16_t)y * 32 + x;
     if (L) {
@@ -199,6 +232,7 @@ void put_tile(uint8_t L, uint8_t x, uint8_t y, uint8_t slot, uint8_t at) NONBANK
     dirty(L, y, y);
 }
 
+// The font has three copies, one per style: plain at tile 0, dim at 91, bold at 182
 void print_text(uint8_t L, uint8_t x, uint8_t y, const char *s, uint8_t sty) NONBANKED {
     uint16_t i = (uint16_t)y * 32 + x;
     uint8_t *m = (L ? WIN_MAP : BG_MAP) + i, *a = (L ? WIN_ATTR : BG_ATTR) + i,
@@ -228,6 +262,7 @@ void clear_rect(uint8_t L, uint8_t x, uint8_t y, uint8_t w, uint8_t h) NONBANKED
     }
 }
 
+// A bordered panel built from the box tiles that follow the font (241-248)
 void box(uint8_t L, uint8_t x, uint8_t y, uint8_t w, uint8_t h) NONBANKED {
     uint8_t i, x1 = x + w - 1, y1 = y + h - 1;
     clear_rect(L, x, y, w, h);
@@ -252,6 +287,7 @@ void bcopy(uint8_t bank, void *d, const void *s, uint16_t n) NONBANKED {
     SWITCH_ROM(b);
 }
 
+// Copy a rectangle of map (and attributes, unless `a` is null) from ROM to the background
 void maprect(uint8_t bank, const uint8_t *m, const uint8_t *a, uint8_t x, uint8_t y, uint8_t w,
              uint8_t h) NONBANKED {
     uint8_t b = CURRENT_BANK;
@@ -297,7 +333,8 @@ void vtiles(uint8_t bank, const uint8_t *src, uint16_t dst, uint8_t vb, uint16_t
 }
 
 // --- palettes and fades ---
-static void half(uint8_t *d, const uint8_t *s, uint8_t k) { // one colour, halved k times
+// Darken one 15-bit colour by halving each channel k times
+static void half(uint8_t *d, const uint8_t *s, uint8_t k) {
     uint16_t c = s[0] | (uint16_t)s[1] << 8;
     while (k--)
         c = (c >> 1) & 0x3DEF;
@@ -305,7 +342,8 @@ static void half(uint8_t *d, const uint8_t *s, uint8_t k) { // one colour, halve
     d[1] = c >> 8;
 }
 
-static void fade(uint8_t k) { // 0 full .. 5 black
+// Fade level 0 (full) to 5 (black), applied to the palettes and to every palette event
+static void fade(uint8_t k) {
     uint8_t i;
     const uint8_t *s = events_full;
     uint8_t *d = events;
@@ -342,7 +380,8 @@ void setcol(uint8_t i, uint16_t c) NONBANKED {
     bg_colours[i + 1] = bg_colours_full[i + 1] = c >> 8;
 }
 
-uint8_t *evfind(uint8_t line) NONBANKED { // scx slot of the event that takes effect on a line
+// Find the scroll x byte of the event that takes effect on a line, or 0 if there is none
+uint8_t *evfind(uint8_t line) NONBANKED {
     uint8_t *p = events, l;
     while ((l = *p++) != 255) {
         uint8_t n = 8 - *p / 7;
@@ -395,12 +434,14 @@ int8_t sine(uint8_t a) NONBANKED {
     return sin_tab[a & 63];
 }
 
+// Start building a sprite list
 static void oam_begin(void) {
     oam_buffer ^= 1;
     oam = oam_buffer ? OAM_SECOND : (uint8_t *)shadow_OAM;
     oam_count = 0;
 }
 
+// Hide entries left over from this buffer's last use, then hand it to the hardware
 static void oam_end(void) {
     uint8_t i = oam_count, e = oam_last_count[oam_buffer];
     oam_last_count[oam_buffer] = i;
@@ -413,6 +454,7 @@ static void oam_end(void) {
 }
 
 // --- text ---
+// String building without printf: both functions return the new end of the string
 char *append(char *d, const char *s) NONBANKED {
     while ((*d = *s++))
         d++;
@@ -439,6 +481,7 @@ char *append_number(char *d, uint32_t v) NONBANKED {
     return d;
 }
 
+// Right-align the coin count, which counts towards the real total over several frames
 void money(uint8_t L, uint8_t y) NONBANKED {
     char b[10];
     uint8_t n;
@@ -459,6 +502,8 @@ int16_t gauss(void) NONBANKED {
     return (s * 13) >> 3;
 }
 
+// market_level is the logarithm of price / base price in 8.8, from -282 to 333. exp_tab turns it
+// back into a multiplier.
 uint16_t price(uint8_t id, uint8_t g) NONBANKED {
     uint32_t v = (uint32_t)prize_price[id] *
                  exp_tab[(uint8_t)((uint16_t)(progress.market_level[id] + 282) >> 2)];
@@ -489,6 +534,7 @@ uint8_t set_found(uint8_t s) NONBANKED {
     return n;
 }
 
+// Duplicates that could be sold, capped at 99 for display
 uint8_t spare_count(void) NONBANKED {
     uint8_t i;
     uint16_t n = 0;
@@ -572,6 +618,7 @@ static void update(void) {
     }
 }
 
+// Change scene: fade out, reset the display, let the new scene build itself, fade in
 static void enter(uint8_t n) {
     uint8_t i;
     for (i = 0; i < 5; i++) {
@@ -644,6 +691,7 @@ static void enter(uint8_t n) {
     }
 }
 
+// Initialise the hardware, load the save, then loop: input, update, market, draw
 void main(void) NONBANKED {
     uint8_t k, p = 0;
     if (_cpu == CGB_TYPE)
@@ -694,6 +742,8 @@ void main(void) NONBANKED {
     scene = S_TITLE;
     next_scene = 255;
     enter(S_TITLE);
+
+    // Held directions repeat after 18 loops, then every 5
     for (;;) {
         k = joypad();
         pressed = k & ~p;

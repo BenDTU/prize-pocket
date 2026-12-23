@@ -1,5 +1,5 @@
-// Prize Pocket: art and data. Every sprite uses 3 colours plus transparent, like a real handheld OBJ.
-// '.' = transparent, 1 = outline, 2 = main, 3 = light. 8-wide rows are mirrored to 16.
+// The three crane machines: price per play, prizes needed to unlock, colours, and the base market
+// price of each rarity (common to epic)
 const SETS = [
   {
     name: 'SNACK SHACK',
@@ -30,7 +30,8 @@ const SETS = [
   },
 ];
 const RARITY_STARS = ['*', '**', '***', '****'];
-// Prize palettes 0-5, 6 = gold variant. [outline, main, light]
+
+// Prize palettes 0-5, then 6 for gold variants. Each is [outline, main, light].
 const PRIZE_PALETTES = [
   ['#401020', '#e83048', '#ffe0d0'],
   ['#502008', '#f07820', '#fff0b8'],
@@ -40,7 +41,9 @@ const PRIZE_PALETTES = [
   ['#402010', '#b87040', '#fff8e0'],
   ['#583800', '#f8c000', '#fffcd0'],
 ];
-// name, palette, rarity 0-3, two lines of 18 characters, rows
+
+// The 30 prizes, ten per machine in SETS order. Each entry is:
+//   name, palette, rarity (0 common .. 3 epic), two description lines (18 characters), pixel art
 const PRIZES = [
   [
     'RICEBALL',
@@ -804,7 +807,7 @@ const PRIZES = [
   px: bits(p[5], 16),
 }));
 
-// Rows of text -> flat index array, mirroring half-width rows.
+// Pixel art text -> flat array of colour numbers
 function bits(s, w) {
   const out = [];
   for (let r of s.trim().split(/\s+/)) {
@@ -814,6 +817,8 @@ function bits(s, w) {
   }
   return out;
 }
+
+// Everything else drawn as sprites: [width, pixel art]
 const ART = {
   open: [
     24,
@@ -1110,7 +1115,8 @@ const ART = {
   `,
   ],
 };
-// 5x7 font, one byte per column, bit 0 at the top.
+
+// 5x7 font: one hex byte per column, bit 0 at the top
 const FONT = {};
 `0 3E5149453E|0 3E5149453E|1 00427F4000|2 4261514946|3 2141454B31|4 1814127F10|5 2745454539|6 3C4A494930|7 0171090503|8 3649494936|9 064949291E
 A 7E1111117E|B 7F49494936|C 3E41414122|D 7F4141221C|E 7F49494941|F 7F09090901|G 3E4149497A|H 7F0808087F|I 00417F4100|J 2040413F01|K 7F08142241|L 7F40404040|M 7F020C027F

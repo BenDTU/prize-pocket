@@ -1,3 +1,13 @@
+// The game itself: saved state, market, input and every screen ("scene").
+//
+// Each scene in SCENES has:
+//   enter(...)  build the screen (runs while it is faded out)
+//   update()    game logic, once per frame
+//   draw()      place sprites
+// Times are in frames (about 60 a second); positions are in screen pixels.
+//
+// The Game Boy Color version in src/ is a hand port of this file: a rule changed here needs the
+// same change there.
 const random = Math.random,
   randomInt = n => (random() * n) | 0,
   clamp = (v, a, b) => (v < a ? a : v > b ? b : v),
@@ -14,6 +24,9 @@ const pad = (s, n) => String(s).padStart(n);
 // --- state and saving ----------------------------------------------------
 const TICK = 480,
   HIST = 48; // one market tick is about 8 seconds
+
+// A new save. `epoch` goes up each time the save is erased, so an erased game beats an older
+// copy with more progress. `mk` is the market: price levels x, set trends tr, history h.
 const fresh = (epoch = 0) => ({
   v: 1,
   epoch,
@@ -39,12 +52,16 @@ const fresh = (epoch = 0) => ({
   done: false,
   at: Date.now(),
 });
+
+// `remote` is the hosted copy of the save, when there is one
 let state = fresh(),
   dirty = false,
   remote = null,
   busy = false,
   lastPush = 0;
 const KEY = 'prize-pocket-save';
+
+// Is this a usable save, and which of two is newer?
 const good = s =>
   s &&
   s.v === 1 &&
@@ -63,6 +80,8 @@ function save() {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {}
 }
+
+// Load a save, then run the market forward for the time away (at most 60 ticks)
 function adopt(s) {
   state = Object.assign(fresh(), JSON.parse(JSON.stringify(s)));
   audio.music = state.music;
@@ -71,6 +90,8 @@ function adopt(s) {
   const n = clamp(((Date.now() - state.at) / 8000) | 0, 0, 60);
   for (let i = 0; i < n; i++) marketTick(); // the market kept moving while you were away
 }
+
+// Keep each player's save in their own private document, when the page is hosted with one
 async function link() {
   // keeps each player's save in their own private document, when the page is hosted with one
   try {
@@ -97,6 +118,8 @@ async function link() {
     dirty = true;
   } catch {}
 }
+
+// Upload changes, at most once every 6 seconds unless `now` is set
 async function push(now) {
   if (!remote || busy || !dirty || (!now && Date.now() - lastPush < 6000)) return;
   busy = true;
@@ -109,6 +132,8 @@ async function push(now) {
   }
   busy = false;
 }
+
+// Collection counts
 const foundCount = () => state.own.filter((n, i) => n + state.gold[i] > 0).length;
 const setFoundCount = s =>
   PRIZES.filter(p => p.set === s && state.own[p.id] + state.gold[p.id] > 0).length;
@@ -118,6 +143,7 @@ const spareCount = () =>
   state.gold.reduce((a, n) => a + Math.max(0, n - 1), 0);
 
 // --- market ----------------------------------------------------------------
+// A price is base * e^x (six times that for gold), where x is a level that wanders around 0
 const baseOf = id => {
   const p = PRIZES[id];
   return SETS[p.set].base[p.rar] * (0.92 + ((id * 7) % 5) * 0.04);
@@ -133,6 +159,10 @@ const NEWS = [
   [2, -1, 'CLOUDY ALL WEEK. Space prices are down'],
 ];
 let ticker = 'Prices move every few seconds. Watch the chart and sell high!';
+
+// One step of the market, every 8 seconds. There is at most one news event at a time: it pulls a
+// set, or a single prize, towards a target for several ticks. Everything else drifts back to
+// normal, pushed around by a trend shared within each set and by noise that grows with rarity.
 function marketTick() {
   const m = state.mk;
   m.n++;
@@ -171,6 +201,9 @@ function marketTick() {
     if (h.length > HIST) h.shift();
   });
 }
+
+// Sell n copies one at a time, each lowering the price a little. quote() does the same sums
+// without keeping the change.
 function sell(id, g, n) {
   let sum = 0;
   for (let k = 0; k < n; k++) {
@@ -187,6 +220,7 @@ const quote = (id, g, n) => {
 };
 
 // --- input -------------------------------------------------------------------
+// held: down now. pressed: went down this frame.
 const held = {},
   pressed = {},
   heldFrames = {};
@@ -221,6 +255,8 @@ function enterScene(name, args = []) {
   setPalette(ppu.bp, 7, UI_COLOURS);
   scene.enter(...args);
 }
+
+// Banded vertical gradient: one colour per scanline
 const grad = (a, b, y0, y1) => {
   const A_ = rgb15(a),
     B_ = rgb15(b),
@@ -237,7 +273,7 @@ const money = (L, y, at = 7) => {
 };
 const st_ = () => shownCoins;
 
-// Title: hblank colour bars on the logo, two counter-scrolling prize belts.
+// Title: scanline colour bars on the logo, and two counter-scrolling prize belts
 function scale3(b, w, h) {
   const g = (x, y) => x >= 0 && y >= 0 && x < w && y < h && b[y * w + x],
     o = [];
@@ -259,6 +295,8 @@ function scale3(b, w, h) {
     }
   return o;
 }
+
+// The big lettering: font scaled up three times, with a thick outline and drop shadow
 function logo(pic, s, x, y) {
   const w = s.length * 7 + 1,
     b = Array(w * 7).fill(0);
@@ -358,6 +396,7 @@ SCENES.title = {
 };
 
 // How to play, also the welcome for a new save.
+// Each page is [title, unused number, seven lines of text].
 const HOW_PAGES = [
   [
     'WELCOME!',
@@ -466,9 +505,11 @@ SCENES.how = {
   },
 };
 
-// The arcade: a 256 pixel wide room to walk through.
+// The arcade: a 256 pixel wide room to walk through, with five booths 48 pixels apart
 const BOOTHS = [['SNACK SHACK'], ['CRITTER COVE'], ['COSMIC CLAW'], ['PRIZE SHELF'], ['MARKET']];
 let hubX = 26;
+
+// Paint one crane cabinet
 function cabinet(p, x, s, lock) {
   p.rect(x, 0, 40, 72, 1)
     .rect(x + 1, 1, 38, 14, 2)
@@ -753,6 +794,11 @@ SCENES.hub = {
 };
 
 // --- the crane ------------------------------------------------------------------
+// clawX runs across, clawDepth into the cabinet (down the screen), clawHeight above the floor.
+// One round goes through the phases
+//   idle -> move -> drop -> close -> lift -> carry -> open -> idle, or the prize reveal
+// How well the claw holds is decided once, as it closes. A weak grip picks the point of the
+// journey home at which the prize will slip.
 const CLAW_REST_HEIGHT = 34,
   CHUTE_X = 20,
   CHUTE_DEPTH = 104,
@@ -851,10 +897,14 @@ const crane = (SCENES.crane = {
     this.heldPrize = this.fallingPrize = null;
     this.goIdle();
   },
+
+  // Refill a crane that has fewer than 10 prizes. Rarer prizes are placed away from the chute, at
+  // most one epic at a time.
   restock() {
     const pit = state.pits[this.machine];
     if (pit.length >= 10) return false;
     for (let t = 0; pit.length < 16 && t < 900; t++) {
+      // Rarity odds: 3.5% epic, 11.5% rare, 28% uncommon, 57% common
       const r = random(),
         rar = r < 0.035 ? 3 : r < 0.15 ? 2 : r < 0.43 ? 1 : 0;
       if (rar === 3 && pit.some(p => PRIZES[p.id].rar === 3)) continue;
@@ -873,6 +923,9 @@ const crane = (SCENES.crane = {
     return true;
   },
   inChuteArea: (tx, ty) => tx < 5 && ty > 9,
+
+  // Resting prizes are background tiles, so they cost no sprites. Nearer rows overlap the ones
+  // behind. `pr` marks the chute front as drawing over sprites.
   redrawPit() {
     // resting prizes live in background tiles, nearest in front
     const F = new Picture(20, 7),
@@ -922,6 +975,8 @@ const crane = (SCENES.crane = {
       putTile(ppu.B, x, FLOOR_ROW + y, this.floorTile + i, F.a[i] | pr[i]);
     }
   },
+
+  // Two lines in the bottom panel, also announced to screen readers
   setMessage(a, b = '') {
     const L = ppu.W;
     fillTiles(L, 1, 1, 18, 2);
@@ -930,6 +985,8 @@ const crane = (SCENES.crane = {
     this.messageTitle = a;
     if (a) say(a + ' ' + b);
   },
+
+  // Wait for the next play. A player with under $10 and nothing to sell is given $30.
   goIdle(note) {
     this.phase = 'idle';
     this.phaseFrames = 0;
@@ -943,6 +1000,8 @@ const crane = (SCENES.crane = {
     }
     this.setMessage(note || 'NEED COINS', spareCount() ? 'SELL YOUR SPARES' : 'TRY A CHEAPER ONE');
   },
+
+  // The nearest prize under the claw, if any is in reach. Depth counts for more than sideways.
   findTarget() {
     let best = null;
     for (const p of state.pits[this.machine]) {
@@ -957,6 +1016,8 @@ const crane = (SCENES.crane = {
   swungX() {
     return this.clawX + this.swingOffset;
   },
+
+  // Damped pendulum: the claw lags behind the cart when `push` accelerates it
   swing(push) {
     this.swingSpeed += -0.022 * this.swingOffset - 0.035 * this.swingSpeed - push;
     this.swingOffset += this.swingSpeed;
@@ -966,6 +1027,8 @@ const crane = (SCENES.crane = {
     const s = this.phase,
       c = SETS[this.machine].cost;
     if (this.fallingPrize) this.updateFalling();
+
+    // Waiting for A (pay and play) or B (leave)
     if (s === 'idle') {
       this.swing(0);
       if (pressed.b) {
@@ -1007,6 +1070,8 @@ const crane = (SCENES.crane = {
         if (this.phaseFrames % 9 === 0) playSfx('creak');
       }
       this.timeLeft--;
+
+      // Describe the prize under the claw, redrawing only when it changes
       if (this.hasMoved) {
         const q = this.findTarget(),
           k = q ? q.p.id + (q.p.g ? 'g' : '') : '';
@@ -1042,6 +1107,8 @@ const crane = (SCENES.crane = {
       const q = this.findTarget(),
         stop = q ? 6 : 0;
       const early = pressed.a && this.phaseFrames > 5;
+
+      // Closing just above a prize (8 pixels or less) is a "perfect" grip
       if (this.clawHeight <= stop || early) {
         this.clawHeight = Math.max(this.clawHeight, stop);
         this.earlyBy = early ? this.clawHeight - 6 : 0;
@@ -1057,6 +1124,8 @@ const crane = (SCENES.crane = {
         this.heldPrize = null;
         this.slipPoint = 9;
         if (q && this.earlyBy < 17) {
+          // Grip from 0 to 1: a base, plus accuracy, plus a timing bonus or penalty, minus weight, plus a
+          // bonus for a completed set, plus or minus some luck. Below 0.68 the prize will slip.
           const acc = 1 - q.d / 12,
             P = PRIZES[q.p.id];
           let g =
@@ -1135,6 +1204,8 @@ const crane = (SCENES.crane = {
     const n = Math.round(this.grip * 10);
     drawText(ppu.W, 1, 2, 'GRIP ' + '#'.repeat(n) + '-'.repeat(10 - n), 7, 2);
   },
+
+  // `p` is journey progress, 0..1. The prize jitters shortly before it goes.
   checkSlip(p) {
     if (this.heldPrize && p > this.slipPoint) {
       playSfx('slip');
@@ -1144,6 +1215,8 @@ const crane = (SCENES.crane = {
     } else if (this.heldPrize && this.slipPoint < 1 && !reducedMotion)
       this.jitter = this.slipPoint - p < 0.15 ? (this.phaseFrames >> 1) & 1 : 0;
   },
+
+  // Let go. A prize that slips while over the chute area still wins (the "lucky drop").
   releasePrize(chute) {
     const x = this.swungX();
     this.fallingPrize = {
@@ -1159,6 +1232,8 @@ const crane = (SCENES.crane = {
     this.heldPrize = null;
     this.jitter = 0;
   },
+
+  // Gravity, up to two bounces, then settle on a free tile; over the chute it is steered in
   updateFalling() {
     const f = this.fallingPrize;
     f.v += 0.16;
@@ -1429,6 +1504,8 @@ SCENES.shelf = {
     cursor(x - b, y - b, 22 + b * 2, 22 + b * 2);
   },
 };
+
+// The four corner brackets around the selected prize
 function cursor(x, y, w, h) {
   drawSprite(SPRITES.corner, x, y, 6);
   drawSprite(SPRITES.corner, x + w - 8, y, 6, true);
@@ -1470,6 +1547,8 @@ const market = (SCENES.market = {
     this.drawDetail();
     this.scrollTicker(true);
   },
+
+  // Everything owned, with those that have spares first
   buildListing() {
     this.listing = [];
     for (const p of PRIZES) {
@@ -1516,6 +1595,8 @@ const market = (SCENES.market = {
       putTile(B, 19, 8 + r, glyph(this.trendArrow(e.id), this.trendArrow(e.id) === '^' ? 0 : 2));
     }
   },
+
+  // The chart and facts for the selected prize, drawn pixel by pixel into 60 reserved tiles
   drawDetail() {
     const B = ppu.B,
       e = this.listing[this.selected];
@@ -1575,6 +1656,8 @@ const market = (SCENES.market = {
       2,
     );
   },
+
+  // The news line scrolling along the bottom
   scrollTicker(all) {
     if (all || this.tickerSource !== ticker) {
       this.tickerSource = ticker;
@@ -1715,6 +1798,7 @@ SCENES.end = {
 };
 
 // --- main loop --------------------------------------------------------------------------------
+// One frame: run the fade or the scene's logic, tick the market, then draw
 function step() {
   if (transition) {
     const t = transition;
