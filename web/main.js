@@ -95,8 +95,8 @@
   document.addEventListener('contextmenu', e => {
     if (e.target.closest('.shell')) e.preventDefault();
   });
-  cv.addEventListener('pointerdown', () => {
-    cv.focus();
+  canvas.addEventListener('pointerdown', () => {
+    canvas.focus();
     audioOn();
   });
   let gp = {};
@@ -140,7 +140,7 @@
       px = n / r;
     shell.classList.toggle('land', land);
     root.style.setProperty('--px', px + 'px');
-    cv.parentElement.classList.toggle('grid', n > 2);
+    canvas.parentElement.classList.toggle('grid', n > 2);
   }
   addEventListener('resize', fit);
   fit();
@@ -173,9 +173,9 @@
     } catch {}
     if (good(d?.st) && (!s || newer(d.st, s))) s = d.st;
     if (good(s)) adopt(s);
-    else for (let i = 0; i < 30; i++) mkTick();
+    else for (let i = 0; i < 30; i++) marketTick();
     ticker = 'Prices move every few seconds. Watch the chart and sell high!';
-    enter('title');
+    enterScene('title');
     link();
     let last = performance.now(),
       acc = 0;
@@ -190,8 +190,8 @@
           step();
           acc -= dt;
         }
-        render();
-        music();
+        renderFrame();
+        updateMusic();
       }
       requestAnimationFrame(frame);
     };
@@ -200,15 +200,15 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       all();
-      A.ctx?.suspend().catch(() => {});
+      audio.ctx?.suspend().catch(() => {});
       try {
-        localStorage.setItem(KEY, JSON.stringify(st));
+        localStorage.setItem(KEY, JSON.stringify(state));
       } catch {}
       push(true);
-    } else A.ctx?.resume().catch(() => {});
+    } else audio.ctx?.resume().catch(() => {});
   });
   const hot = window.claude?.hot;
-  hot?.snapshot?.(() => ({ st }));
+  hot?.snapshot?.(() => ({ st: state }));
   if (hot?.ready) hot.ready(boot);
   else boot(hot?.data);
 }

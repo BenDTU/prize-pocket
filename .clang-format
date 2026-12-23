@@ -7,3 +7,4 @@ AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
 AllowShortBlocksOnASingleLine: Never
 SortIncludes: false
+SeparateDefinitionBlocks: Always

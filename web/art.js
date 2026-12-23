@@ -29,9 +29,9 @@ const SETS = [
     base: [50, 96, 200, 520],
   },
 ];
-const RAR = ['*', '**', '***', '****'];
+const RARITY_STARS = ['*', '**', '***', '****'];
 // Prize palettes 0-5, 6 = gold variant. [outline, main, light]
-const PP = [
+const PRIZE_PALETTES = [
   ['#401020', '#e83048', '#ffe0d0'],
   ['#502008', '#f07820', '#fff0b8'],
   ['#0c3828', '#30a850', '#e0f8a0'],

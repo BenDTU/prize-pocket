@@ -1,10 +1,10 @@
-const rnd = Math.random,
-  ri = n => (rnd() * n) | 0,
+const random = Math.random,
+  randomInt = n => (random() * n) | 0,
   clamp = (v, a, b) => (v < a ? a : v > b ? b : v),
-  pick = a => a[ri(a.length)];
-const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 1.63;
-const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
-const UI = ['#20183c', '#100820', '#a098e8', '#f8f4e0'];
+  pick = a => a[randomInt(a.length)];
+const gauss = () => (random() + random() + random() - 1.5) * 1.63;
+const reducedMotion = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const UI_COLOURS = ['#20183c', '#100820', '#a098e8', '#f8f4e0'];
 const say = s => {
   const e = document.getElementById('say');
   if (e.textContent !== s) e.textContent = s;
@@ -39,7 +39,7 @@ const fresh = (epoch = 0) => ({
   done: false,
   at: Date.now(),
 });
-let st = fresh(),
+let state = fresh(),
   dirty = false,
   remote = null,
   busy = false,
@@ -56,20 +56,20 @@ const good = s =>
   Number.isFinite(s.coins);
 const newer = (a, b) => a.epoch > b.epoch || (a.epoch === b.epoch && a.rev > b.rev);
 function save() {
-  st.rev++;
-  st.at = Date.now();
+  state.rev++;
+  state.at = Date.now();
   dirty = true;
   try {
-    localStorage.setItem(KEY, JSON.stringify(st));
+    localStorage.setItem(KEY, JSON.stringify(state));
   } catch {}
 }
 function adopt(s) {
-  st = Object.assign(fresh(), JSON.parse(JSON.stringify(s)));
-  A.music = st.music;
-  A.sfx = st.sfx;
-  shown = st.coins;
-  const n = clamp(((Date.now() - st.at) / 8000) | 0, 0, 60);
-  for (let i = 0; i < n; i++) mkTick(); // the market kept moving while you were away
+  state = Object.assign(fresh(), JSON.parse(JSON.stringify(s)));
+  audio.music = state.music;
+  audio.sfx = state.sfx;
+  shownCoins = state.coins;
+  const n = clamp(((Date.now() - state.at) / 8000) | 0, 0, 60);
+  for (let i = 0; i < n; i++) marketTick(); // the market kept moving while you were away
 }
 async function link() {
   // keeps each player's save in their own private document, when the page is hosted with one
@@ -88,9 +88,9 @@ async function link() {
       try {
         o = JSON.parse(s.json);
       } catch {}
-      if (good(o) && newer(o, st)) {
+      if (good(o) && newer(o, state)) {
         adopt(o);
-        if (scene !== SC.crane) go(scene === SC.title ? 'title' : 'hub');
+        if (scene !== SCENES.crane) changeScene(scene === SCENES.title ? 'title' : 'hub');
       }
     }
     remote = doc;
@@ -103,25 +103,27 @@ async function push(now) {
   dirty = false;
   lastPush = Date.now();
   try {
-    await remote.set({ json: JSON.stringify(st), rev: st.rev });
+    await remote.set({ json: JSON.stringify(state), rev: state.rev });
   } catch {
     dirty = true;
   }
   busy = false;
 }
-const uniq = () => st.own.filter((n, i) => n + st.gold[i] > 0).length;
-const setN = s => PRIZES.filter(p => p.set === s && st.own[p.id] + st.gold[p.id] > 0).length;
-const open = s => uniq() >= SETS[s].need;
-const spare = () =>
-  st.own.reduce((a, n) => a + Math.max(0, n - 1), 0) +
-  st.gold.reduce((a, n) => a + Math.max(0, n - 1), 0);
+const foundCount = () => state.own.filter((n, i) => n + state.gold[i] > 0).length;
+const setFoundCount = s =>
+  PRIZES.filter(p => p.set === s && state.own[p.id] + state.gold[p.id] > 0).length;
+const isSetOpen = s => foundCount() >= SETS[s].need;
+const spareCount = () =>
+  state.own.reduce((a, n) => a + Math.max(0, n - 1), 0) +
+  state.gold.reduce((a, n) => a + Math.max(0, n - 1), 0);
 
 // --- market ----------------------------------------------------------------
 const baseOf = id => {
   const p = PRIZES[id];
   return SETS[p.set].base[p.rar] * (0.92 + ((id * 7) % 5) * 0.04);
 };
-const price = (id, g) => Math.max(1, Math.round(baseOf(id) * Math.exp(st.mk.x[id]) * (g ? 6 : 1)));
+const price = (id, g) =>
+  Math.max(1, Math.round(baseOf(id) * Math.exp(state.mk.x[id]) * (g ? 6 : 1)));
 const NEWS = [
   [0, 1, 'FOODIES GO WILD! Snack prices are up'],
   [0, -1, 'EVERYONE IS FULL. Snack prices are down'],
@@ -131,27 +133,27 @@ const NEWS = [
   [2, -1, 'CLOUDY ALL WEEK. Space prices are down'],
 ];
 let ticker = 'Prices move every few seconds. Watch the chart and sell high!';
-function mkTick() {
-  const m = st.mk;
+function marketTick() {
+  const m = state.mk;
   m.n++;
   if (m.ev && --m.ev.n <= 0) {
     m.ev = null;
     ticker = 'The market has settled down.';
-  } else if (!m.ev && rnd() < 0.11) {
-    if (rnd() < 0.55) {
-      const e = pick(NEWS.filter(e => open(e[0])));
-      m.ev = { set: e[0], k: e[1] > 0 ? 0.75 : -0.6, n: 8 + ri(7) };
+  } else if (!m.ev && random() < 0.11) {
+    if (random() < 0.55) {
+      const e = pick(NEWS.filter(e => isSetOpen(e[0])));
+      m.ev = { set: e[0], k: e[1] > 0 ? 0.75 : -0.6, n: 8 + randomInt(7) };
       ticker = e[2];
     } else {
-      const own = PRIZES.filter(p => st.own[p.id] > 0),
-        p = own.length && rnd() < 0.7 ? pick(own) : pick(PRIZES.filter(p => open(p.set))),
-        up = rnd() < 0.6;
-      m.ev = { id: p.id, k: up ? 1 : -0.7, n: 7 + ri(7) };
+      const own = PRIZES.filter(p => state.own[p.id] > 0),
+        p = own.length && random() < 0.7 ? pick(own) : pick(PRIZES.filter(p => isSetOpen(p.set))),
+        up = random() < 0.6;
+      m.ev = { id: p.id, k: up ? 1 : -0.7, n: 7 + randomInt(7) };
       ticker = up
         ? `COLLECTORS WANT ${p.name}! Price is climbing`
         : `TOO MANY ${p.name}S AROUND. Price is slipping`;
     }
-    if (scene === SC.market) sfx('news');
+    if (scene === SCENES.market) playSfx('news');
   }
   for (let s = 0; s < 3; s++) m.tr[s] = m.tr[s] * 0.88 + gauss() * 0.018;
   PRIZES.forEach(p => {
@@ -173,56 +175,57 @@ function sell(id, g, n) {
   let sum = 0;
   for (let k = 0; k < n; k++) {
     sum += price(id, g);
-    st.mk.x[id] = Math.max(-1.1, st.mk.x[id] - 0.07);
+    state.mk.x[id] = Math.max(-1.1, state.mk.x[id] - 0.07);
   }
   return sum;
 }
 const quote = (id, g, n) => {
-  const x = st.mk.x[id],
+  const x = state.mk.x[id],
     s = sell(id, g, n);
-  st.mk.x[id] = x;
+  state.mk.x[id] = x;
   return s;
 };
 
 // --- input -------------------------------------------------------------------
 const held = {},
-  hit = {},
-  rep = {};
+  pressed = {},
+  heldFrames = {};
 const press = k => {
     if (!held[k]) {
-      hit[k] = true;
-      rep[k] = 0;
+      pressed[k] = true;
+      heldFrames[k] = 0;
     }
     held[k] = true;
   },
   lift = k => {
     held[k] = false;
   };
-const again = k => hit[k] || (held[k] && rep[k] > 18 && rep[k] % 5 === 0);
+const pressedOrRepeating = k =>
+  pressed[k] || (held[k] && heldFrames[k] > 18 && heldFrames[k] % 5 === 0);
 
 // --- scenes -------------------------------------------------------------------
-const SC = {};
+const SCENES = {};
 let scene = null,
-  T = 0,
-  trans = null,
-  shown = 60,
-  mkT = 0;
-function go(name, ...args) {
-  if (trans) return;
-  trans = { name, args, t: 0 };
+  sceneFrames = 0,
+  transition = null,
+  shownCoins = 60,
+  marketTimer = 0;
+function changeScene(name, ...args) {
+  if (transition) return;
+  transition = { name, args, t: 0 };
 }
-function enter(name, args = []) {
-  vreset();
-  scene = SC[name];
-  T = 0;
-  setP(V.bp, 7, UI);
+function enterScene(name, args = []) {
+  resetPPU();
+  scene = SCENES[name];
+  sceneFrames = 0;
+  setPalette(ppu.bp, 7, UI_COLOURS);
   scene.enter(...args);
 }
 const grad = (a, b, y0, y1) => {
-  const A_ = c15(a),
-    B_ = c15(b),
+  const A_ = rgb15(a),
+    B_ = rgb15(b),
     t = [];
-  for (let y = y0; y < y1; y++) t[y] = mix15(A_, B_, ((((y - y0) / 4) | 0) * 4) / (y1 - y0));
+  for (let y = y0; y < y1; y++) t[y] = mixColour(A_, B_, ((((y - y0) / 4) | 0) * 4) / (y1 - y0));
   return t;
 };
 const zero = (cp, c, n = 8) => {
@@ -230,9 +233,9 @@ const zero = (cp, c, n = 8) => {
 };
 const money = (L, y, at = 7) => {
   const s = '$' + st_();
-  txt(L, 19 - Math.max(6, s.length), y, pad(s, Math.max(6, s.length)), at);
+  drawText(L, 19 - Math.max(6, s.length), y, pad(s, Math.max(6, s.length)), at);
 };
-const st_ = () => shown;
+const st_ = () => shownCoins;
 
 // Title: hblank colour bars on the logo, two counter-scrolling prize belts.
 function scale3(b, w, h) {
@@ -284,78 +287,78 @@ function logo(pic, s, x, y) {
       if (c) pic.set(x + i, y + j, c);
     }
 }
-SC.title = {
+SCENES.title = {
   enter() {
-    song('hub');
-    prizePals('#f8a860');
+    playSong('hub');
+    setPrizePalettes('#f8a860');
     const sky = grad('#281860', '#f07890', 0, 104),
       a = grad('#f8f060', '#f88020', 12, 40),
       b = grad('#a0f8f0', '#3088f0', 44, 72);
-    setP(V.bp, 7, ['#281860', '#180838', '#f8c020', '#ffffff']);
-    const p = new Pic(20, 13);
-    for (let i = 0; i < 26; i++) p.set(ri(160), ri(90), 3);
+    setPalette(ppu.bp, 7, ['#281860', '#180838', '#f8c020', '#ffffff']);
+    const p = new Picture(20, 13);
+    for (let i = 0; i < 26; i++) p.set(randomInt(160), randomInt(90), 3);
     logo(p, 'PRIZE', 6, 13);
     logo(p, 'POCKET', 17, 46);
-    p.to(V.B, 0, 0);
-    const bag = [...PRIZES].sort(() => rnd() - 0.5);
-    const row = new Pic(32, 2, 6);
+    p.to(ppu.B, 0, 0);
+    const bag = [...PRIZES].sort(() => random() - 0.5);
+    const row = new Picture(32, 2, 6);
     for (let i = 0; i < 10; i++) {
       const q = bag[i];
       row.stamp(q.px, 16, i * 24 + 8, 0).pal(i * 3 + 1, 0, 2, 2, q.pal);
     }
-    row.to(V.B, 0, 14);
-    const r2 = new Pic(32, 2, 6);
+    row.to(ppu.B, 0, 14);
+    const r2 = new Picture(32, 2, 6);
     for (let i = 0; i < 10; i++) {
       const q = bag[i + 10];
       r2.stamp(q.px, 16, i * 24 + 8, 0).pal(i * 3 + 1, 0, 2, 2, q.pal);
     }
-    r2.to(V.B, 0, 16);
-    fillT(
-      V.B,
+    r2.to(ppu.B, 0, 16);
+    fillTiles(
+      ppu.B,
       0,
       13,
       32,
       1,
-      tile(new Uint8Array(64).map((_, i) => (i < 8 ? 1 : i < 24 ? 2 : i < 32 ? 1 : 0))),
+      addTile(new Uint8Array(64).map((_, i) => (i < 8 ? 1 : i < 24 ? 2 : i < 32 ? 1 : 0))),
       7,
     );
-    this.q = pick(PRIZES.filter(p => p.rar > 1));
-    const s = () => (calm ? 0 : T / 3);
-    V.hb = (y, cp, r) => {
+    this.showcasePrize = pick(PRIZES.filter(p => p.rar > 1));
+    const s = () => (reducedMotion ? 0 : sceneFrames / 3);
+    ppu.hb = (y, cp, r) => {
       if (y < 104) {
         cp[28] = sky[y];
         if (a[y]) cp[30] = a[y];
         if (b[y]) cp[30] = b[y];
       } else {
         if (y === 104) {
-          cp[30] = c15('#f8c020');
-          cp[29] = c15('#602038');
+          cp[30] = rgb15('#f8c020');
+          cp[29] = rgb15('#602038');
         }
-        zero(cp, y < 128 ? c15('#f8b878') : c15('#f09860'));
+        zero(cp, y < 128 ? rgb15('#f8b878') : rgb15('#f09860'));
         r.scx = y < 112 ? 0 : y < 128 ? s() : (255 - s()) & 255;
       }
     };
     say('Prize Pocket. Press Start.');
   },
   update() {
-    if (hit.start || hit.a) {
-      sfx('coin');
-      go(st.met ? 'hub' : 'how', true);
+    if (pressed.start || pressed.a) {
+      playSfx('coin');
+      changeScene(state.met ? 'hub' : 'how', true);
     }
   },
   draw() {
     const x = 128,
-      y = 2 + Math.round(Math.sin(T / 40) * 3);
-    if (y > 0) for (let i = 0; i < y; i += 16) spr(S.cable, x + 8, y - 16 - i, 7);
-    spr(S.open, x, y, 7);
-    spr(this.q.o, x + 4, y + 7, this.q.pal);
-    if (calm || T % 64 < 44) ctr(V.B, 11, 'PRESS START', 7, 1);
-    else fillT(V.B, 0, 11, 20, 1);
+      y = 2 + Math.round(Math.sin(sceneFrames / 40) * 3);
+    if (y > 0) for (let i = 0; i < y; i += 16) drawSprite(SPRITES.cable, x + 8, y - 16 - i, 7);
+    drawSprite(SPRITES.open, x, y, 7);
+    drawSprite(this.showcasePrize.o, x + 4, y + 7, this.showcasePrize.pal);
+    if (reducedMotion || sceneFrames % 64 < 44) drawCentred(ppu.B, 11, 'PRESS START', 7, 1);
+    else fillTiles(ppu.B, 0, 11, 20, 1);
   },
 };
 
 // How to play, also the welcome for a new save.
-const HOW = [
+const HOW_PAGES = [
   [
     'WELCOME!',
     0,
@@ -401,49 +404,55 @@ const HOW = [
     'price down.',
   ],
 ];
-SC.how = {
+SCENES.how = {
   enter(first) {
-    this.first = first;
-    this.p = 0;
-    prizePals('#20183c');
+    this.isFirstVisit = first;
+    this.pageIndex = 0;
+    setPrizePalettes('#20183c');
     this.page();
   },
   page() {
-    const h = HOW[this.p];
-    fillT(V.B, 0, 0, 20, 18);
-    box(V.B, 0, 0, 20, 18);
-    ctr(V.B, 2, h[0], 7, 1);
-    h.slice(2).forEach((l, i) => txt(V.B, 1, 5 + i, l));
-    ctr(V.B, 15, this.p + 1 + '/4  A:NEXT' + (this.first ? '' : ' B:BACK'), 7, 2);
+    const h = HOW_PAGES[this.pageIndex];
+    fillTiles(ppu.B, 0, 0, 20, 18);
+    drawBox(ppu.B, 0, 0, 20, 18);
+    drawCentred(ppu.B, 2, h[0], 7, 1);
+    h.slice(2).forEach((l, i) => drawText(ppu.B, 1, 5 + i, l));
+    drawCentred(
+      ppu.B,
+      15,
+      this.pageIndex + 1 + '/4  A:NEXT' + (this.isFirstVisit ? '' : ' B:BACK'),
+      7,
+      2,
+    );
     say(h[0] + '. ' + h.slice(2).join(' '));
   },
   update() {
-    if ((hit.b && !this.first) || (hit.start && this.first)) {
-      sfx('back');
+    if ((pressed.b && !this.isFirstVisit) || (pressed.start && this.isFirstVisit)) {
+      playSfx('back');
       return this.end();
     }
-    if (hit.a || hit.right) {
-      if (this.p < 3) {
-        this.p++;
-        sfx('move');
+    if (pressed.a || pressed.right) {
+      if (this.pageIndex < 3) {
+        this.pageIndex++;
+        playSfx('move');
         this.page();
       } else {
-        sfx('ok');
+        playSfx('ok');
         this.end();
       }
     }
-    if (hit.left && this.p) {
-      this.p--;
-      sfx('move');
+    if (pressed.left && this.pageIndex) {
+      this.pageIndex--;
+      playSfx('move');
       this.page();
     }
   },
   end() {
-    if (this.first) {
-      st.met = true;
+    if (this.isFirstVisit) {
+      state.met = true;
       save();
     }
-    go('hub');
+    changeScene('hub');
   },
   draw() {
     const q = [
@@ -451,14 +460,14 @@ SC.how = {
       [10, 17, 24],
       [9, 19, 29],
       [4, 15, 26],
-    ][this.p];
-    const b = calm ? 0 : Math.abs(Math.sin(T / 16)) * 2;
-    [0, 2].forEach((k, i) => spr(PRIZES[q[k]].o, i ? 134 : 10, 13 - b, PRIZES[q[k]].pal));
+    ][this.pageIndex];
+    const b = reducedMotion ? 0 : Math.abs(Math.sin(sceneFrames / 16)) * 2;
+    [0, 2].forEach((k, i) => drawSprite(PRIZES[q[k]].o, i ? 134 : 10, 13 - b, PRIZES[q[k]].pal));
   },
 };
 
 // The arcade: a 256 pixel wide room to walk through.
-const BOOTH = [['SNACK SHACK'], ['CRITTER COVE'], ['COSMIC CLAW'], ['PRIZE SHELF'], ['MARKET']];
+const BOOTHS = [['SNACK SHACK'], ['CRITTER COVE'], ['COSMIC CLAW'], ['PRIZE SHELF'], ['MARKET']];
 let hubX = 26;
 function cabinet(p, x, s, lock) {
   p.rect(x, 0, 40, 72, 1)
@@ -508,25 +517,25 @@ function cabinet(p, x, s, lock) {
     .rect(x + 29, 62, 2, 5, 3)
     .rect(x + 1, 58, 1, 13, 3);
 }
-SC.hub = {
+SCENES.hub = {
   enter() {
-    song('hub');
-    const B = V.B;
+    playSong('hub');
+    const B = ppu.B;
     SETS.forEach((s, i) =>
-      setP(
-        V.bp,
+      setPalette(
+        ppu.bp,
         i,
-        open(i)
+        isSetOpen(i)
           ? [['#582030', '#103848', '#180c40'][i], ...s.body]
           : ['#201c30', '#100c18', '#484458', '#8c88a0'],
       ),
     );
-    setP(V.bp, 3, ['#50281c', '#28100c', '#c07838', '#ffe8a8']);
-    setP(V.bp, 4, ['#0c3028', '#081810', '#30b868', '#f8f0b0']);
-    setP(V.bp, 5, ['#382060', '#201040', '#583090', '#f8d868']);
-    setP(V.bp, 6, ['#782850', '#481438', '#a83c60', '#f8b050']);
-    setP(V.bp, 7, UI);
-    const p = new Pic(32, 14, 5); // wall
+    setPalette(ppu.bp, 3, ['#50281c', '#28100c', '#c07838', '#ffe8a8']);
+    setPalette(ppu.bp, 4, ['#0c3028', '#081810', '#30b868', '#f8f0b0']);
+    setPalette(ppu.bp, 5, ['#382060', '#201040', '#583090', '#f8d868']);
+    setPalette(ppu.bp, 6, ['#782850', '#481438', '#a83c60', '#f8b050']);
+    setPalette(ppu.bp, 7, UI_COLOURS);
+    const p = new Picture(32, 14, 5); // wall
     for (let x = 0; x < 256; x += 16)
       for (let y = 0; y < 88; y += 16) {
         p.rect(x + 7, y + 6, 2, 4, 2).rect(x + 6, y + 7, 4, 2, 2);
@@ -540,13 +549,13 @@ SC.hub = {
         if ((x & 15) === 4 && (y & 7) === 4) p.set(x, y, 3);
       }
     p.rect(0, 88, 256, 1, 1);
-    const Q = new Pic(32, 9, 5),
+    const Q = new Picture(32, 9, 5),
       at = [8, 56, 104, 152, 200];
     for (let y = 0; y < 72; y++) for (let x = 0; x < 256; x++) Q.set(x, y, p.get(x, y + 24)); // booths sit in front of the wall
     for (let j = 0; j < 9; j++)
       for (let i = 0; i < 32; i++) Q.a[j * 32 + i] = p.a[(j + 3) * 32 + i];
     for (let i = 0; i < 3; i++) {
-      cabinet(Q, at[i], i, !open(i));
+      cabinet(Q, at[i], i, !isSetOpen(i));
       Q.pal(at[i] / 8, 0, 5, 9, i);
     }
     let x = at[3];
@@ -562,7 +571,7 @@ SC.hub = {
         .rect(x + 1, y + 15, 38, 1, 3);
       for (let i = 0; i < 3; i++) {
         const id = [0, 10, 20][r] + [0, 2, 6][i],
-          own = st.own[id] + st.gold[id];
+          own = state.own[id] + state.gold[id];
         if (own)
           Q.disc(x + 8 + i * 12, y + 10, 4, 1)
             .disc(x + 8 + i * 12, y + 10, 3, i % 2 ? 2 : 3)
@@ -589,167 +598,183 @@ SC.hub = {
     Q.text('$', x + 17, 58, 3, 1);
     p.to(B, 0, 0);
     Q.to(B, 0, 3);
-    V.wy = 112;
-    box(V.W, 0, 0, 20, 4);
-    this.sel = -1;
+    ppu.wy = 112;
+    drawBox(ppu.W, 0, 0, 20, 4);
+    this.booth = -1;
     this.walk = 0;
-    this.f = false;
-    this.opt = false;
-    this.x = hubX;
+    this.facingLeft = false;
+    this.optionsOpen = false;
+    this.kidX = hubX;
   },
   label() {
-    const s = this.sel,
-      L = V.W;
-    fillT(L, 1, 1, 18, 2);
+    const s = this.booth,
+      L = ppu.W;
+    fillTiles(L, 1, 1, 18, 2);
     if (s < 0) return;
-    txt(L, 1, 1, BOOTH[s][0], 7, 0);
-    let sub = ['', '', '', `${uniq()}/30 FOUND`, spare() ? `${spare()} TO SELL` : 'NO SPARES YET'][
-      s
-    ];
+    drawText(L, 1, 1, BOOTHS[s][0], 7, 0);
+    let sub = [
+      '',
+      '',
+      '',
+      `${foundCount()}/30 FOUND`,
+      spareCount() ? `${spareCount()} TO SELL` : 'NO SPARES YET',
+    ][s];
     if (s < 3)
-      sub = open(s)
-        ? `$${SETS[s].cost} A PLAY  ${setN(s)}/10`
-        : `FIND ${SETS[s].need - uniq()} MORE TO OPEN`;
-    txt(L, 1, 2, sub, 7, 2);
-    say(BOOTH[s][0] + ', ' + sub + '. ' + st.coins + ' coins.');
+      sub = isSetOpen(s)
+        ? `$${SETS[s].cost} A PLAY  ${setFoundCount(s)}/10`
+        : `FIND ${SETS[s].need - foundCount()} MORE TO OPEN`;
+    drawText(L, 1, 2, sub, 7, 2);
+    say(BOOTHS[s][0] + ', ' + sub + '. ' + state.coins + ' coins.');
   },
   update() {
-    if (this.opt) return this.options();
+    if (this.optionsOpen) return this.options();
     const d = (held.right ? 1 : 0) - (held.left ? 1 : 0);
     this.walk = d ? this.walk + 1 : 0;
     if (d) {
-      this.f = d < 0;
-      this.x = clamp(this.x + d * 1.7, 4, 224);
+      this.facingLeft = d < 0;
+      this.kidX = clamp(this.kidX + d * 1.7, 4, 224);
     }
-    hubX = this.x;
-    V.scx = clamp(Math.round(this.x - 72), 0, 88);
-    const s = clamp(((this.x + 2) / 48) | 0, 0, 4);
-    if (s !== this.sel) {
-      this.sel = s;
+    hubX = this.kidX;
+    ppu.scx = clamp(Math.round(this.kidX - 72), 0, 88);
+    const s = clamp(((this.kidX + 2) / 48) | 0, 0, 4);
+    if (s !== this.booth) {
+      this.booth = s;
       this.label();
-      sfx('move');
+      playSfx('move');
     }
-    if (hit.a || hit.up) {
+    if (pressed.a || pressed.up) {
       if (s < 3) {
-        if (open(s)) {
-          sfx('ok');
-          go('crane', s);
-        } else sfx('no');
+        if (isSetOpen(s)) {
+          playSfx('ok');
+          changeScene('crane', s);
+        } else playSfx('no');
       } else {
-        sfx('ok');
-        go(s === 3 ? 'shelf' : 'market');
+        playSfx('ok');
+        changeScene(s === 3 ? 'shelf' : 'market');
       }
     }
-    if (hit.start || hit.select) {
-      sfx('ok');
-      this.opt = true;
-      this.o = 0;
-      V.wy = 40;
+    if (pressed.start || pressed.select) {
+      playSfx('ok');
+      this.optionsOpen = true;
+      this.option = 0;
+      ppu.wy = 40;
       this.menu();
     }
   },
   menu() {
-    const L = V.W;
-    fillT(L, 0, 0, 20, 13);
-    box(L, 0, 0, 20, 13);
-    ctr(L, 1, 'OPTIONS', 7, 1);
+    const L = ppu.W;
+    fillTiles(L, 0, 0, 20, 13);
+    drawBox(L, 0, 0, 20, 13);
+    drawCentred(L, 1, 'OPTIONS', 7, 1);
     [
       'HOW TO PLAY',
-      'MUSIC   ' + (st.music ? 'ON' : 'OFF'),
-      'SOUND   ' + (st.sfx ? 'ON' : 'OFF'),
+      'MUSIC   ' + (state.music ? 'ON' : 'OFF'),
+      'SOUND   ' + (state.sfx ? 'ON' : 'OFF'),
       this.sure ? 'ERASE ALL? A:YES' : 'ERASE SAVE',
       'BACK',
     ].forEach((t, i) => {
-      txt(L, 1, 3 + i * 1, (this.o === i ? '>' : ' ') + t.slice(0, 17), 7, this.o === i ? 0 : 2);
+      drawText(
+        L,
+        1,
+        3 + i * 1,
+        (this.option === i ? '>' : ' ') + t.slice(0, 17),
+        7,
+        this.option === i ? 0 : 2,
+      );
     });
-    txt(L, 1, 9, `PLAYS ${st.plays}  WINS ${st.wins}`.slice(0, 18), 7, 2);
-    txt(L, 1, 10, `EARNED $${st.earned}`, 7, 2);
+    drawText(L, 1, 9, `PLAYS ${state.plays}  WINS ${state.wins}`.slice(0, 18), 7, 2);
+    drawText(L, 1, 10, `EARNED $${state.earned}`, 7, 2);
   },
   options() {
-    const m = again('down') - again('up');
+    const m = pressedOrRepeating('down') - pressedOrRepeating('up');
     if (m) {
-      this.o = (this.o + m + 5) % 5;
+      this.option = (this.option + m + 5) % 5;
       this.sure = false;
-      sfx('move');
+      playSfx('move');
       this.menu();
     }
-    if (hit.b || hit.start || (hit.a && this.o === 4)) {
-      sfx('back');
-      this.opt = this.sure = false;
-      fillT(V.W, 0, 0, 20, 13);
-      box(V.W, 0, 0, 20, 4);
-      V.wy = 112;
+    if (pressed.b || pressed.start || (pressed.a && this.option === 4)) {
+      playSfx('back');
+      this.optionsOpen = this.sure = false;
+      fillTiles(ppu.W, 0, 0, 20, 13);
+      drawBox(ppu.W, 0, 0, 20, 4);
+      ppu.wy = 112;
       this.label();
       return;
     }
-    if (hit.a) {
-      if (this.o === 0) {
-        sfx('ok');
-        this.opt = false;
-        return go('how', false);
+    if (pressed.a) {
+      if (this.option === 0) {
+        playSfx('ok');
+        this.optionsOpen = false;
+        return changeScene('how', false);
       }
-      if (this.o === 1) {
-        A.music = st.music = !st.music;
+      if (this.option === 1) {
+        audio.music = state.music = !state.music;
         save();
       }
-      if (this.o === 2) {
-        A.sfx = st.sfx = !st.sfx;
+      if (this.option === 2) {
+        audio.sfx = state.sfx = !state.sfx;
         save();
       }
-      if (this.o === 3) {
+      if (this.option === 3) {
         if (this.sure) {
-          const m = st.music,
-            f = st.sfx;
-          st = fresh(st.epoch + 1);
-          st.music = m;
-          st.sfx = f;
-          shown = st.coins;
-          for (let i = 0; i < 24; i++) mkTick();
+          const m = state.music,
+            f = state.sfx;
+          state = fresh(state.epoch + 1);
+          state.music = m;
+          state.sfx = f;
+          shownCoins = state.coins;
+          for (let i = 0; i < 24; i++) marketTick();
           save();
           this.sure = false;
-          sfx('slip');
+          playSfx('slip');
           hubX = 26;
-          return go('title');
+          return changeScene('title');
         }
         this.sure = true;
       }
-      sfx('ok');
+      playSfx('ok');
       this.menu();
     }
   },
   draw() {
-    if (this.opt) return;
-    money(V.W, 1);
-    const s = this.walk ? ((this.walk / 7) & 1 ? S.walkA : S.walkB) : S.kid;
-    spr(s, this.x - V.scx, 93, 0, this.f && this.walk > 0);
-    const bx = this.sel * 48 + 25 - V.scx;
-    spr(S.down, bx, 17 + (calm ? 0 : Math.abs(Math.sin(T / 14)) * 3), 1);
+    if (this.optionsOpen) return;
+    money(ppu.W, 1);
+    const s = this.walk ? ((this.walk / 7) & 1 ? SPRITES.walkA : SPRITES.walkB) : SPRITES.kid;
+    drawSprite(s, this.kidX - ppu.scx, 93, 0, this.facingLeft && this.walk > 0);
+    const bx = this.booth * 48 + 25 - ppu.scx;
+    drawSprite(
+      SPRITES.down,
+      bx,
+      17 + (reducedMotion ? 0 : Math.abs(Math.sin(sceneFrames / 14)) * 3),
+      1,
+    );
   },
 };
 
 // --- the crane ------------------------------------------------------------------
-const TOP = 34,
-  HX = 20,
-  HG = 104,
-  FL = 7; // claw rest height, chute x and depth, first floor row
-const CR = (SC.crane = {
+const CLAW_REST_HEIGHT = 34,
+  CHUTE_X = 20,
+  CHUTE_DEPTH = 104,
+  FLOOR_ROW = 7; // claw rest height, chute x and depth, first floor row
+const crane = (SCENES.crane = {
   enter(m) {
-    this.m = m;
-    this.ft = fixed(140);
+    this.machine = m;
+    this.floorTile = reserveTiles(140);
     const s = SETS[m];
-    song('crane');
+    playSong('crane');
     this.restock();
-    prizePals(s.floor[1]);
-    setP(V.bp, 7, [s.floor[1], ...s.body]);
+    setPrizePalettes(s.floor[1]);
+    setPalette(ppu.bp, 7, [s.floor[1], ...s.body]);
     const wall = grad(...s.wall, 16, 56),
       fl = grad(...s.floor, 56, 112),
-      ui = UI.map(c15),
-      mq = [s.body[1], s.body[0], '#f8d848', '#fff8e0'].map(c15),
-      body = s.body.map(c15);
-    V.hb = (y, cp) => {
+      ui = UI_COLOURS.map(rgb15),
+      mq = [s.body[1], s.body[0], '#f8d848', '#fff8e0'].map(rgb15),
+      body = s.body.map(rgb15);
+    ppu.hb = (y, cp) => {
       if (y === 0) {
         cp.set(mq, 28);
-        if (!calm && (T >> 4) & 1) {
+        if (!reducedMotion && (sceneFrames >> 4) & 1) {
           cp[30] = mq[3];
           cp[31] = mq[2];
         }
@@ -757,26 +782,26 @@ const CR = (SC.crane = {
       }
       if (y === 16) {
         cp.set(body, 29);
-        cp.set(V.bp.subarray(24, 28), 24);
+        cp.set(ppu.bp.subarray(24, 28), 24);
       }
       if (y >= 16 && y < 56) cp[28] = wall[y];
       if (y >= 56 && y < 112) zero(cp, fl[y]);
       if (y === 112) cp.set(ui, 28);
     };
-    const t = new Pic(20, 2, 7);
+    const t = new Picture(20, 2, 7);
     t.rect(0, 0, 160, 1, 1).rect(0, 15, 160, 1, 1);
     for (let x = 2; x < 160; x += 8) {
       t.rect(x, 2, 3, 2, x & 8 ? 2 : 3).rect(x, 12, 3, 2, x & 8 ? 3 : 2);
     }
-    t.to(V.B, 0, 0);
+    t.to(ppu.B, 0, 0);
     const n = s.name,
       nx = (160 - n.length * 6) >> 1;
-    const nm = new Pic(20, 2, 7);
+    const nm = new Picture(20, 2, 7);
     nm.p.set(t.p);
     nm.rect(nx - 4, 1, n.length * 6 + 7, 14, 1).text(n, nx, 4, 3);
     nm.pal((nx - 4) >> 3, 0, Math.ceil((n.length * 6 + 14) / 8), 2, 6);
-    nm.to(V.B, 0, 0);
-    const w = new Pic(20, 5);
+    nm.to(ppu.B, 0, 0);
+    const w = new Picture(20, 5);
     for (let i = 0; i < 160; i++)
       for (let j = 0; j < 40; j++) {
         if (m === 0 && j < 9) {
@@ -814,43 +839,43 @@ const CR = (SC.crane = {
       .rect(7, 0, 1, 40, 1)
       .rect(152, 0, 1, 40, 1)
       .rect(154, 0, 2, 40, 3);
-    w.to(V.B, 0, 2);
-    V.wy = 112;
-    box(V.W, 0, 0, 20, 4);
-    for (let i = 0; i < 20; i++) V.W.at[i] |= 128;
-    this.floor();
-    this.x = HX;
-    this.g = HG;
-    this.h = TOP;
-    this.vx = this.vg = this.sw = this.sv = 0;
-    this.hold = this.fall = null;
-    this.idle();
+    w.to(ppu.B, 0, 2);
+    ppu.wy = 112;
+    drawBox(ppu.W, 0, 0, 20, 4);
+    for (let i = 0; i < 20; i++) ppu.W.at[i] |= 128;
+    this.redrawPit();
+    this.clawX = CHUTE_X;
+    this.clawDepth = CHUTE_DEPTH;
+    this.clawHeight = CLAW_REST_HEIGHT;
+    this.speedX = this.speedDepth = this.swingOffset = this.swingSpeed = 0;
+    this.heldPrize = this.fallingPrize = null;
+    this.goIdle();
   },
   restock() {
-    const pit = st.pits[this.m];
+    const pit = state.pits[this.machine];
     if (pit.length >= 10) return false;
     for (let t = 0; pit.length < 16 && t < 900; t++) {
-      const r = rnd(),
+      const r = random(),
         rar = r < 0.035 ? 3 : r < 0.15 ? 2 : r < 0.43 ? 1 : 0;
       if (rar === 3 && pit.some(p => PRIZES[p.id].rar === 3)) continue;
-      const pool = PRIZES.filter(p => p.set === this.m && p.rar === rar),
-        nu = pool.filter(p => !(st.own[p.id] + st.gold[p.id])),
-        id = (nu.length && rnd() < 0.4 ? pick(nu) : pick(pool)).id;
-      const tx = rar > 1 ? 9 + ri(9) : 1 + ri(17),
-        ty = rar > 1 ? FL + ri(4) : FL + ri(6);
+      const pool = PRIZES.filter(p => p.set === this.machine && p.rar === rar),
+        nu = pool.filter(p => !(state.own[p.id] + state.gold[p.id])),
+        id = (nu.length && random() < 0.4 ? pick(nu) : pick(pool)).id;
+      const tx = rar > 1 ? 9 + randomInt(9) : 1 + randomInt(17),
+        ty = rar > 1 ? FLOOR_ROW + randomInt(4) : FLOOR_ROW + randomInt(6);
       if (
-        this.bad(tx, ty) ||
+        this.inChuteArea(tx, ty) ||
         pit.some(p => Math.abs(p.tx - tx) < 2 && Math.abs(p.ty - ty) < (t < 400 ? 2 : 1))
       )
         continue;
-      pit.push({ id, g: rnd() < 0.03 ? 1 : 0, tx, ty });
+      pit.push({ id, g: random() < 0.03 ? 1 : 0, tx, ty });
     }
     return true;
   },
-  bad: (tx, ty) => tx < 5 && ty > 9,
-  floor() {
+  inChuteArea: (tx, ty) => tx < 5 && ty > 9,
+  redrawPit() {
     // resting prizes live in background tiles, nearest in front
-    const F = new Pic(20, 7),
+    const F = new Picture(20, 7),
       pr = new Uint8Array(140);
     for (let y = 0; y < 56; y += 8)
       for (let x = 8 + (y & 8 ? 8 : 0); x < 152; x += 16) F.rect(x + 3, y + 3, 2, 1, 3);
@@ -870,13 +895,13 @@ const CR = (SC.crane = {
     for (let i = 0; i < 3; i++)
       F.rect(18 - i * 2 + 0, 50 + i, 1, 1, 3).rect(18 + i * 2, 50 + i, 1, 1, 3);
     for (let i = 1; i < 5; i++) pr[6 * 20 + i] = 128;
-    for (const q of [...st.pits[this.m]].sort((a, b) => a.ty - b.ty)) {
+    for (const q of [...state.pits[this.machine]].sort((a, b) => a.ty - b.ty)) {
       const P = PRIZES[q.id],
         pal = q.g ? 6 : P.pal;
       for (let j = 0; j < 2; j++)
         for (let i = 0; i < 2; i++) {
           const X = q.tx + i,
-            Y = q.ty - FL + j,
+            Y = q.ty - FLOOR_ROW + j,
             k = Y * 20 + X;
           if (Y > 6) continue;
           let any = 0;
@@ -893,253 +918,261 @@ const CR = (SC.crane = {
     for (let i = 0; i < 140; i++) {
       const x = i % 20,
         y = (i / 20) | 0;
-      V.bgT[this.ft + i].set(F.cut(x, y));
-      put(V.B, x, FL + y, this.ft + i, F.a[i] | pr[i]);
+      ppu.bgT[this.floorTile + i].set(F.cut(x, y));
+      putTile(ppu.B, x, FLOOR_ROW + y, this.floorTile + i, F.a[i] | pr[i]);
     }
   },
-  msg(a, b = '') {
-    const L = V.W;
-    fillT(L, 1, 1, 18, 2);
-    txt(L, 1, 1, a);
-    txt(L, 1, 2, b, 7, 2);
-    this.a = a;
+  setMessage(a, b = '') {
+    const L = ppu.W;
+    fillTiles(L, 1, 1, 18, 2);
+    drawText(L, 1, 1, a);
+    drawText(L, 1, 2, b, 7, 2);
+    this.messageTitle = a;
     if (a) say(a + ' ' + b);
   },
-  idle(note) {
-    this.s = 'idle';
-    this.t = 0;
-    const c = SETS[this.m].cost;
-    if (st.coins >= c) return this.msg(note || `$${c} A PLAY`, 'A:PLAY  B:LEAVE');
-    if (st.coins < 10 && !spare()) {
-      st.coins += 30;
+  goIdle(note) {
+    this.phase = 'idle';
+    this.phaseFrames = 0;
+    const c = SETS[this.machine].cost;
+    if (state.coins >= c) return this.setMessage(note || `$${c} A PLAY`, 'A:PLAY  B:LEAVE');
+    if (state.coins < 10 && !spareCount()) {
+      state.coins += 30;
       save();
-      sfx('coin');
-      return this.msg(note || 'ON THE HOUSE', 'HERE IS $30. A:OK');
+      playSfx('coin');
+      return this.setMessage(note || 'ON THE HOUSE', 'HERE IS $30. A:OK');
     }
-    this.msg(note || 'NEED COINS', spare() ? 'SELL YOUR SPARES' : 'TRY A CHEAPER ONE');
+    this.setMessage(note || 'NEED COINS', spareCount() ? 'SELL YOUR SPARES' : 'TRY A CHEAPER ONE');
   },
-  target() {
+  findTarget() {
     let best = null;
-    for (const p of st.pits[this.m]) {
-      const d = Math.hypot(this.cx() - (p.tx * 8 + 8), (this.g - (p.ty * 8 + 14)) * 1.15);
+    for (const p of state.pits[this.machine]) {
+      const d = Math.hypot(
+        this.swungX() - (p.tx * 8 + 8),
+        (this.clawDepth - (p.ty * 8 + 14)) * 1.15,
+      );
       if (d < 12 && (!best || d < best.d)) best = { p, d };
     }
     return best;
   },
-  cx() {
-    return this.x + this.sw;
+  swungX() {
+    return this.clawX + this.swingOffset;
   },
   swing(push) {
-    this.sv += -0.022 * this.sw - 0.035 * this.sv - push;
-    this.sw += this.sv;
+    this.swingSpeed += -0.022 * this.swingOffset - 0.035 * this.swingSpeed - push;
+    this.swingOffset += this.swingSpeed;
   },
   update() {
-    this.t++;
-    const s = this.s,
-      c = SETS[this.m].cost;
-    if (this.fall) this.drop();
+    this.phaseFrames++;
+    const s = this.phase,
+      c = SETS[this.machine].cost;
+    if (this.fallingPrize) this.updateFalling();
     if (s === 'idle') {
       this.swing(0);
-      if (hit.b) {
-        sfx('back');
-        return go('hub');
+      if (pressed.b) {
+        playSfx('back');
+        return changeScene('hub');
       }
-      if (hit.a && this.t > 8) {
-        if (st.coins < c) {
-          if (st.coins < 10 && !spare()) return this.idle();
-          return sfx('no');
+      if (pressed.a && this.phaseFrames > 8) {
+        if (state.coins < c) {
+          if (state.coins < 10 && !spareCount()) return this.goIdle();
+          return playSfx('no');
         }
-        st.coins -= c;
-        st.plays++;
+        state.coins -= c;
+        state.plays++;
         const r = this.restock();
-        if (r) this.floor();
+        if (r) this.redrawPit();
         save();
-        sfx('coin');
-        this.s = 'move';
-        this.t = 0;
-        this.time = 20 * 60;
-        this.name = null;
-        this.msg(r ? 'RESTOCKED!' : 'GO!', 'A:DROP CLAW');
-        this.moved = false;
+        playSfx('coin');
+        this.phase = 'move';
+        this.phaseFrames = 0;
+        this.timeLeft = 20 * 60;
+        this.hoverKey = null;
+        this.setMessage(r ? 'RESTOCKED!' : 'GO!', 'A:DROP CLAW');
+        this.hasMoved = false;
       }
     } else if (s === 'move') {
       const dx = (held.right ? 1 : 0) - (held.left ? 1 : 0),
         dg = (held.down ? 1 : 0) - (held.up ? 1 : 0),
-        ox = this.vx;
-      this.vx = clamp((this.vx + dx * 0.09) * (dx ? 1 : 0.8), -0.95, 0.95);
-      this.vg = clamp((this.vg + dg * 0.08) * (dg ? 1 : 0.8), -0.75, 0.75);
-      const nx = clamp(this.x + this.vx, HX - 2, 144),
-        ng = clamp(this.g + this.vg, 68, 110);
-      if (nx === this.x) this.vx = 0;
-      this.x = nx;
-      this.g = ng;
-      this.swing((this.vx - ox) * 0.85);
+        ox = this.speedX;
+      this.speedX = clamp((this.speedX + dx * 0.09) * (dx ? 1 : 0.8), -0.95, 0.95);
+      this.speedDepth = clamp((this.speedDepth + dg * 0.08) * (dg ? 1 : 0.8), -0.75, 0.75);
+      const nx = clamp(this.clawX + this.speedX, CHUTE_X - 2, 144),
+        ng = clamp(this.clawDepth + this.speedDepth, 68, 110);
+      if (nx === this.clawX) this.speedX = 0;
+      this.clawX = nx;
+      this.clawDepth = ng;
+      this.swing((this.speedX - ox) * 0.85);
       if (dx || dg) {
-        this.moved = true;
-        if (this.t % 9 === 0) sfx('creak');
+        this.hasMoved = true;
+        if (this.phaseFrames % 9 === 0) playSfx('creak');
       }
-      this.time--;
-      if (this.moved) {
-        const q = this.target(),
+      this.timeLeft--;
+      if (this.hasMoved) {
+        const q = this.findTarget(),
           k = q ? q.p.id + (q.p.g ? 'g' : '') : '';
-        if (k !== this.name) {
-          this.name = k;
+        if (k !== this.hoverKey) {
+          this.hoverKey = k;
           if (q) {
             const P = PRIZES[q.p.id];
-            this.msg(
+            this.setMessage(
               (q.p.g ? '*' : '') + P.name,
               (q.p.g ? 'GOLD! ' : '') +
-                (st.own[P.id] + st.gold[P.id] ? 'HAVE ' + (st.own[P.id] + st.gold[P.id]) : 'NEW') +
+                (state.own[P.id] + state.gold[P.id]
+                  ? 'HAVE ' + (state.own[P.id] + state.gold[P.id])
+                  : 'NEW') +
                 '  ' +
                 ['LIGHT', 'MEDIUM', 'HEAVY', 'VERY HEAVY'][P.rar],
             );
-          } else this.msg('', 'A:DROP CLAW');
+          } else this.setMessage('', 'A:DROP CLAW');
         }
       }
-      txt(V.W, 17, 1, pad(Math.ceil(this.time / 60), 2), 7, this.time < 360 ? 1 : 0);
-      if (this.time < 360 && this.time % 60 === 0) sfx('time');
-      if ((hit.a && this.t > 8) || this.time <= 0) {
-        this.s = 'drop';
-        this.t = 0;
-        this.vx = this.vg = 0;
-        sfx('drop');
-        this.msg('', 'A:GRAB NOW');
+      drawText(ppu.W, 17, 1, pad(Math.ceil(this.timeLeft / 60), 2), 7, this.timeLeft < 360 ? 1 : 0);
+      if (this.timeLeft < 360 && this.timeLeft % 60 === 0) playSfx('time');
+      if ((pressed.a && this.phaseFrames > 8) || this.timeLeft <= 0) {
+        this.phase = 'drop';
+        this.phaseFrames = 0;
+        this.speedX = this.speedDepth = 0;
+        playSfx('drop');
+        this.setMessage('', 'A:GRAB NOW');
       }
     } else if (s === 'drop') {
       this.swing(0);
-      this.sw *= 0.985;
-      this.h -= 0.62;
-      const q = this.target(),
+      this.swingOffset *= 0.985;
+      this.clawHeight -= 0.62;
+      const q = this.findTarget(),
         stop = q ? 6 : 0;
-      const early = hit.a && this.t > 5;
-      if (this.h <= stop || early) {
-        this.h = Math.max(this.h, stop);
-        this.over = early ? this.h - 6 : 0;
-        this.q = q;
-        this.s = 'close';
-        this.t = 0;
-        this.perfect = early && q && this.over <= 8;
-        sfx(this.perfect ? 'perfect' : 'grab');
+      const early = pressed.a && this.phaseFrames > 5;
+      if (this.clawHeight <= stop || early) {
+        this.clawHeight = Math.max(this.clawHeight, stop);
+        this.earlyBy = early ? this.clawHeight - 6 : 0;
+        this.grabTarget = q;
+        this.phase = 'close';
+        this.phaseFrames = 0;
+        this.isPerfectGrab = early && q && this.earlyBy <= 8;
+        playSfx(this.isPerfectGrab ? 'perfect' : 'grab');
       }
     } else if (s === 'close') {
-      if (this.t === 1) {
-        const q = this.q;
-        this.hold = null;
-        this.slipAt = 9;
-        if (q && this.over < 17) {
+      if (this.phaseFrames === 1) {
+        const q = this.grabTarget;
+        this.heldPrize = null;
+        this.slipPoint = 9;
+        if (q && this.earlyBy < 17) {
           const acc = 1 - q.d / 12,
             P = PRIZES[q.p.id];
           let g =
             0.34 +
             0.46 * acc +
-            (this.perfect ? 0.2 : this.over > 8 ? -0.14 : 0) -
+            (this.isPerfectGrab ? 0.2 : this.earlyBy > 8 ? -0.14 : 0) -
             [0, 0.06, 0.13, 0.2][P.rar] +
-            (setN(this.m) === 10 ? 0.06 : 0) +
-            (rnd() - 0.5) * 0.34;
+            (setFoundCount(this.machine) === 10 ? 0.06 : 0) +
+            (random() - 0.5) * 0.34;
           this.grip = clamp(g, 0.05, 1);
-          if (g < 0.68) this.slipAt = clamp((Math.max(g, 0) / 0.68) ** 1.4, 0.08, 0.97);
-          this.hold = q.p;
-          const pit = st.pits[this.m];
+          if (g < 0.68) this.slipPoint = clamp((Math.max(g, 0) / 0.68) ** 1.4, 0.08, 0.97);
+          this.heldPrize = q.p;
+          const pit = state.pits[this.machine];
           pit.splice(pit.indexOf(q.p), 1);
-          this.floor();
-          this.msg(this.perfect ? 'PERFECT GRIP!' : g > 0.75 ? 'GOT IT!' : 'HOLD ON...', '');
+          this.redrawPit();
+          this.setMessage(
+            this.isPerfectGrab ? 'PERFECT GRIP!' : g > 0.75 ? 'GOT IT!' : 'HOLD ON...',
+            '',
+          );
           this.meter();
-        } else this.msg(q ? 'TOO EARLY!' : 'MISSED!', '');
-        this.won = false;
+        } else this.setMessage(q ? 'TOO EARLY!' : 'MISSED!', '');
+        this.prizeWon = false;
       }
-      if (this.t > 22) {
-        this.s = 'lift';
-        this.t = 0;
-        this.d0 = Math.hypot(this.x - HX, this.g - HG) || 1;
+      if (this.phaseFrames > 22) {
+        this.phase = 'lift';
+        this.phaseFrames = 0;
+        this.carryDistance = Math.hypot(this.clawX - CHUTE_X, this.clawDepth - CHUTE_DEPTH) || 1;
       }
     } else if (s === 'lift') {
-      this.h += 0.6;
+      this.clawHeight += 0.6;
       this.swing(0);
-      this.slip(((this.h - 6) / (TOP - 6)) * 0.3);
-      if (this.h >= TOP) {
-        this.h = TOP;
-        this.s = 'carry';
+      this.checkSlip(((this.clawHeight - 6) / (CLAW_REST_HEIGHT - 6)) * 0.3);
+      if (this.clawHeight >= CLAW_REST_HEIGHT) {
+        this.clawHeight = CLAW_REST_HEIGHT;
+        this.phase = 'carry';
       }
     } else if (s === 'carry') {
-      const ax = HX - this.x,
-        ag = HG - this.g,
+      const ax = CHUTE_X - this.clawX,
+        ag = CHUTE_DEPTH - this.clawDepth,
         d = Math.hypot(ax, ag),
         v = 0.95;
       if (d > v) {
-        this.x += (ax / d) * v;
-        this.g += (ag / d) * v;
-        if (this.t % 12 === 0) sfx('creak');
+        this.clawX += (ax / d) * v;
+        this.clawDepth += (ag / d) * v;
+        if (this.phaseFrames % 12 === 0) playSfx('creak');
       }
-      this.swing(this.t < 3 ? 0.5 : 0);
-      this.slip(0.3 + 0.7 * (1 - d / this.d0));
+      this.swing(this.phaseFrames < 3 ? 0.5 : 0);
+      this.checkSlip(0.3 + 0.7 * (1 - d / this.carryDistance));
       if (d <= v) {
-        this.x = HX;
-        this.g = HG;
-        if (Math.abs(this.sw) < 1.5 || this.t > 400) {
-          this.s = 'open';
-          this.t = 0;
-          if (this.hold) {
-            sfx('grab');
-            this.let_(true);
+        this.clawX = CHUTE_X;
+        this.clawDepth = CHUTE_DEPTH;
+        if (Math.abs(this.swingOffset) < 1.5 || this.phaseFrames > 400) {
+          this.phase = 'open';
+          this.phaseFrames = 0;
+          if (this.heldPrize) {
+            playSfx('grab');
+            this.releasePrize(true);
           }
         }
       }
     } else if (s === 'open') {
       this.swing(0);
-      if (this.t > 24 && !this.fall) {
-        if (this.won) {
-          const q = this.won;
-          this.s = 'end';
-          return go('get', q.id, q.g, this.m, this.lucky);
+      if (this.phaseFrames > 24 && !this.fallingPrize) {
+        if (this.prizeWon) {
+          const q = this.prizeWon;
+          this.phase = 'end';
+          return changeScene('get', q.id, q.g, this.machine, this.wonByBounce);
         }
-        sfx('lose');
-        this.idle(this.dropped ? 'SO CLOSE!' : 'NO LUCK');
+        playSfx('lose');
+        this.goIdle(this.dropped ? 'SO CLOSE!' : 'NO LUCK');
         this.dropped = false;
       }
     }
   },
   meter() {
     const n = Math.round(this.grip * 10);
-    txt(V.W, 1, 2, 'GRIP ' + '#'.repeat(n) + '-'.repeat(10 - n), 7, 2);
+    drawText(ppu.W, 1, 2, 'GRIP ' + '#'.repeat(n) + '-'.repeat(10 - n), 7, 2);
   },
-  slip(p) {
-    if (this.hold && p > this.slipAt) {
-      sfx('slip');
+  checkSlip(p) {
+    if (this.heldPrize && p > this.slipPoint) {
+      playSfx('slip');
       this.dropped = true;
-      this.let_(false);
-      this.msg('IT SLIPPED!', '');
-    } else if (this.hold && this.slipAt < 1 && !calm)
-      this.jit = this.slipAt - p < 0.15 ? (this.t >> 1) & 1 : 0;
+      this.releasePrize(false);
+      this.setMessage('IT SLIPPED!', '');
+    } else if (this.heldPrize && this.slipPoint < 1 && !reducedMotion)
+      this.jitter = this.slipPoint - p < 0.15 ? (this.phaseFrames >> 1) & 1 : 0;
   },
-  let_(chute) {
-    const x = this.cx();
-    this.fall = {
-      q: this.hold,
+  releasePrize(chute) {
+    const x = this.swungX();
+    this.fallingPrize = {
+      q: this.heldPrize,
       x,
-      g: this.g,
-      h: this.h - 6,
+      g: this.clawDepth,
+      h: this.clawHeight - 6,
       v: 0,
       n: 0,
-      in: chute || (Math.abs(x - HX) < 15 && this.g > 92),
+      in: chute || (Math.abs(x - CHUTE_X) < 15 && this.clawDepth > 92),
       lucky: !chute,
     };
-    this.hold = null;
-    this.jit = 0;
+    this.heldPrize = null;
+    this.jitter = 0;
   },
-  drop() {
-    const f = this.fall;
+  updateFalling() {
+    const f = this.fallingPrize;
     f.v += 0.16;
     f.h -= f.v;
     if (f.in) {
-      f.x += (HX - f.x) * 0.2;
-      f.g += (HG - f.g) * 0.2;
+      f.x += (CHUTE_X - f.x) * 0.2;
+      f.g += (CHUTE_DEPTH - f.g) * 0.2;
       if (f.h < -14) {
-        this.won = f.q;
-        this.lucky = f.lucky;
+        this.prizeWon = f.q;
+        this.wonByBounce = f.lucky;
         this.dropped = false;
-        this.fall = null;
-        sfx('thud');
-        this.msg(f.lucky ? 'LUCKY DROP!' : 'IN THE CHUTE!', '');
+        this.fallingPrize = null;
+        playSfx('thud');
+        this.setMessage(f.lucky ? 'LUCKY DROP!' : 'IN THE CHUTE!', '');
       }
       return;
     }
@@ -1147,100 +1180,104 @@ const CR = (SC.crane = {
       f.h = 0;
       if (f.n++ < 2) {
         f.v = -f.v * 0.4;
-        sfx('thud');
+        playSfx('thud');
         return;
       }
-      let tx = clamp(Math.round(f.x / 8 - 1) + ri(3) - 1, 1, 17),
-        ty = clamp(Math.round((f.g - 14) / 8), FL, 12);
-      if (this.bad(tx, ty)) tx = 5;
-      const pit = st.pits[this.m];
+      let tx = clamp(Math.round(f.x / 8 - 1) + randomInt(3) - 1, 1, 17),
+        ty = clamp(Math.round((f.g - 14) / 8), FLOOR_ROW, 12);
+      if (this.inChuteArea(tx, ty)) tx = 5;
+      const pit = state.pits[this.machine];
       for (let k = 0; k < 9 && pit.some(p => p.tx === tx && p.ty === ty); k++)
         tx = tx < 17 ? tx + 1 : 9;
       f.q.tx = tx;
       f.q.ty = ty;
       pit.push(f.q);
-      this.fall = null;
-      this.floor();
+      this.fallingPrize = null;
+      this.redrawPit();
       save();
     }
   },
   draw() {
-    const x = this.cx(),
-      top = this.g - 14 - this.h,
-      L = V.W;
-    if (this.s === 'idle' || this.s === 'end') money(L, 1);
-    if (this.s === 'move') {
+    const x = this.swungX(),
+      top = this.clawDepth - 14 - this.clawHeight,
+      L = ppu.W;
+    if (this.phase === 'idle' || this.phase === 'end') money(L, 1);
+    if (this.phase === 'move') {
     }
-    const shut = (this.s === 'close' && this.t > 6) || this.s === 'lift' || this.s === 'carry';
-    const cl = shut ? (this.hold ? S.shut : S.empty) : S.open;
-    spr(cl, x - 12, top, 7);
-    spr(S.cart, this.x - 12, 16, 7);
+    const shut =
+      (this.phase === 'close' && this.phaseFrames > 6) ||
+      this.phase === 'lift' ||
+      this.phase === 'carry';
+    const cl = shut ? (this.heldPrize ? SPRITES.shut : SPRITES.empty) : SPRITES.open;
+    drawSprite(cl, x - 12, top, 7);
+    drawSprite(SPRITES.cart, this.clawX - 12, 16, 7);
     for (let y = top - 16; y > 8; y -= 16)
-      spr(
-        S.cable,
-        x - 4 - (x - this.x) * clamp((top - y - 8) / (top - 16), 0, 1),
+      drawSprite(
+        SPRITES.cable,
+        x - 4 - (x - this.clawX) * clamp((top - y - 8) / (top - 16), 0, 1),
         Math.max(y, 20),
         7,
       );
-    if (this.hold) {
-      const P = PRIZES[this.hold.id];
-      spr(P.o, x - 8 + (this.jit || 0), top + 6, this.hold.g ? 6 : P.pal);
+    if (this.heldPrize) {
+      const P = PRIZES[this.heldPrize.id];
+      drawSprite(P.o, x - 8 + (this.jitter || 0), top + 6, this.heldPrize.g ? 6 : P.pal);
     }
-    if (this.fall) {
-      const f = this.fall,
+    if (this.fallingPrize) {
+      const f = this.fallingPrize,
         P = PRIZES[f.q.id];
-      spr(P.o, f.x - 8, f.g - 14 - f.h, f.q.g ? 6 : P.pal);
+      drawSprite(P.o, f.x - 8, f.g - 14 - f.h, f.q.g ? 6 : P.pal);
     }
-    if (this.s !== 'idle' && this.s !== 'end') spr(S.shade, x - 12, this.g - 11, 7);
+    if (this.phase !== 'idle' && this.phase !== 'end')
+      drawSprite(SPRITES.shade, x - 12, this.clawDepth - 11, 7);
   },
 });
 
 // --- prize reveal -----------------------------------------------------------------
-SC.get = {
+SCENES.get = {
   enter(id, g, m, lucky) {
     const P = PRIZES[id],
       pal = g ? 6 : P.pal,
-      nu = !(st.own[id] + st.gold[id]),
-      full = setN(P.set) === 10,
-      n0 = uniq();
+      nu = !(state.own[id] + state.gold[id]),
+      full = setFoundCount(P.set) === 10,
+      n0 = foundCount();
     this.id = id;
-    this.m = m;
-    this.pal = pal;
+    this.machine = m;
+    this.paletteIndex = pal;
     loadBig(id);
-    (g ? st.gold : st.own)[id]++;
-    st.wins++;
+    (g ? state.gold : state.own)[id]++;
+    state.wins++;
     let bonus = nu ? SETS[P.set].cost : 0;
-    const setDone = !full && setN(P.set) === 10;
+    const setDone = !full && setFoundCount(P.set) === 10;
     if (setDone) bonus += SETS[P.set].cost * 10;
-    st.coins += bonus;
-    const opened = [1, 2].find(i => n0 < SETS[i].need && uniq() >= SETS[i].need);
+    state.coins += bonus;
+    const opened = [1, 2].find(i => n0 < SETS[i].need && foundCount() >= SETS[i].need);
     save();
-    this.end = uniq() === 30 && !st.done;
-    song(null);
-    sfx(P.rar > 1 || g || setDone ? 'epic' : 'win');
-    const R = new Pic(20, 11, 0);
+    this.completesCollection = foundCount() === 30 && !state.done;
+    playSong(null);
+    playSfx(P.rar > 1 || g || setDone ? 'epic' : 'win');
+    const R = new Picture(20, 11, 0);
     for (let y = 0; y < 88; y++)
       for (let x = 0; x < 160; x++) {
         const a = (Math.atan2(y - 48, x - 79.5) / Math.PI) * 9 + 18,
           r = Math.hypot(y - 48, x - 79.5);
         R.set(x, y, r < 24 ? 3 : ((a * 3) | 0) % 3);
       }
-    R.to(V.B, 0, 0);
-    const c = PP[pal],
-      r = [mix15(c15(c[1]), 0, 0.35), c15(c[1]), mix15(c15(c[1]), 32767, 0.35)];
-    this.r = r;
-    setP(V.bp, 0, [r[0], r[1], r[2], '#fffcf0']);
-    box(V.B, 0, 10, 20, 8);
-    ctr(V.B, 11, (g ? 'GOLD ' : '') + P.name, 7, 1);
-    ctr(V.B, 12, RAR[P.rar]);
-    ctr(V.B, 13, P.d[0], 7, 2);
-    ctr(V.B, 14, P.d[1], 7, 2);
-    const cnt = (g ? st.gold : st.own)[id],
+    R.to(ppu.B, 0, 0);
+    const c = PRIZE_PALETTES[pal],
+      r = [mixColour(rgb15(c[1]), 0, 0.35), rgb15(c[1]), mixColour(rgb15(c[1]), 32767, 0.35)];
+    this.rayColours = r;
+    setPalette(ppu.bp, 0, [r[0], r[1], r[2], '#fffcf0']);
+    drawBox(ppu.B, 0, 10, 20, 8);
+    drawCentred(ppu.B, 11, (g ? 'GOLD ' : '') + P.name, 7, 1);
+    drawCentred(ppu.B, 12, RARITY_STARS[P.rar]);
+    drawCentred(ppu.B, 13, P.d[0], 7, 2);
+    drawCentred(ppu.B, 14, P.d[1], 7, 2);
+    const cnt = (g ? state.gold : state.own)[id],
       l1 = setDone
         ? 'SET COMPLETE! +$' + bonus
         : nu
           ? 'NEW PRIZE! +$' + bonus
-          : 'YOU HAVE ' + (st.own[id] + st.gold[id]),
+          : 'YOU HAVE ' + (state.own[id] + state.gold[id]),
       l2 = opened
         ? SETS[opened].name + ' OPEN!'
         : nu
@@ -1250,46 +1287,50 @@ SC.get = {
           : cnt > 1
             ? 'SELLS FOR $' + price(id, g)
             : 'KEEP IT!';
-    ctr(V.B, 15, l1.slice(0, 18));
-    ctr(V.B, 16, l2.slice(0, 18), 7, 2);
+    drawCentred(ppu.B, 15, l1.slice(0, 18));
+    drawCentred(ppu.B, 16, l2.slice(0, 18), 7, 2);
     say(`You won ${g ? 'gold ' : ''}${P.name}. ${l1} ${l2}`);
   },
   update() {
-    if (T > 40 && (hit.a || hit.b || hit.start)) {
-      sfx('ok');
-      go(this.end ? 'end' : 'crane', this.m);
+    if (sceneFrames > 40 && (pressed.a || pressed.b || pressed.start)) {
+      playSfx('ok');
+      changeScene(this.completesCollection ? 'end' : 'crane', this.machine);
     }
   },
   draw() {
-    const k = calm ? 0 : T >> 3;
-    for (let i = 0; i < 3; i++) V.bp[i] = this.r[(i + k) % 3];
-    const y = 32 + (T < 30 ? -Math.round(Math.abs(Math.cos(T / 9.5)) * (30 - T)) : 0);
-    bigSpr(64, y, this.pal);
+    const k = reducedMotion ? 0 : sceneFrames >> 3;
+    for (let i = 0; i < 3; i++) ppu.bp[i] = this.rayColours[(i + k) % 3];
+    const y =
+      32 +
+      (sceneFrames < 30
+        ? -Math.round(Math.abs(Math.cos(sceneFrames / 9.5)) * (30 - sceneFrames))
+        : 0);
+    drawBigSprite(64, y, this.paletteIndex);
     for (let i = 0; i < 6; i++) {
-      const a = i * 1.047 + T / 50,
-        r = 34 + Math.sin(T / 20 + i * 2) * 5;
-      spr(S.spark, 76 + Math.cos(a) * r, 44 + Math.sin(a) * r * 0.8, 6);
+      const a = i * 1.047 + sceneFrames / 50,
+        r = 34 + Math.sin(sceneFrames / 20 + i * 2) * 5;
+      drawSprite(SPRITES.spark, 76 + Math.cos(a) * r, 44 + Math.sin(a) * r * 0.8, 6);
     }
   },
 };
 
 // --- collection ----------------------------------------------------------------------
-SC.shelf = {
+SCENES.shelf = {
   enter() {
-    song('hub');
-    this.set = this.set || 0;
-    this.i = this.i || 0;
-    prizePals('#c88850');
-    setP(V.bp, 7, ['#c88850', '#482010', '#904820', '#ffe8b8']);
-    const ui = UI.map(c15),
-      hd = ['#902838', '#400c1c', '#f8b050', '#fff4d8'].map(c15),
-      sh = c15('#c88850'),
-      wood = ['#c88850', '#482010', '#904820', '#ffe8b8'].map(c15);
-    V.hb = (y, cp, r) => {
+    playSong('hub');
+    this.shelfSet = this.shelfSet || 0;
+    this.cursor = this.cursor || 0;
+    setPrizePalettes('#c88850');
+    setPalette(ppu.bp, 7, ['#c88850', '#482010', '#904820', '#ffe8b8']);
+    const ui = UI_COLOURS.map(rgb15),
+      hd = ['#902838', '#400c1c', '#f8b050', '#fff4d8'].map(rgb15),
+      sh = rgb15('#c88850'),
+      wood = ['#c88850', '#482010', '#904820', '#ffe8b8'].map(rgb15);
+    ppu.hb = (y, cp, r) => {
       if (y === 0) cp.set(hd, 28);
       r.scy = y < 8 ? 255 : 0;
       if (y === 16) cp.set(wood, 28);
-      if (y > 15 && y < 80) zero(cp, (y - 16) % 32 < 5 ? c15('#985830') : sh);
+      if (y > 15 && y < 80) zero(cp, (y - 16) % 32 < 5 ? rgb15('#985830') : sh);
       if (y === 80) {
         cp.set(ui, 28);
         zero(cp, ui[0]);
@@ -1298,164 +1339,170 @@ SC.shelf = {
     this.page();
   },
   page() {
-    const B = V.B;
-    fillT(B, 0, 0, 20, 2);
-    const n = setN(this.set);
-    txt(B, 1, 0, '<');
-    txt(B, 18, 0, '>');
-    ctr(B, 0, SETS[this.set].name, 7, 1);
-    ctr(B, 1, open(this.set) || n ? `${n}/10 ${n === 10 ? 'COMPLETE!' : 'FOUND'}` : 'NOT OPEN YET');
-    const P = new Pic(20, 8);
+    const B = ppu.B;
+    fillTiles(B, 0, 0, 20, 2);
+    const n = setFoundCount(this.shelfSet);
+    drawText(B, 1, 0, '<');
+    drawText(B, 18, 0, '>');
+    drawCentred(B, 0, SETS[this.shelfSet].name, 7, 1);
+    drawCentred(
+      B,
+      1,
+      isSetOpen(this.shelfSet) || n
+        ? `${n}/10 ${n === 10 ? 'COMPLETE!' : 'FOUND'}`
+        : 'NOT OPEN YET',
+    );
+    const P = new Picture(20, 8);
     for (let r = 0; r < 2; r++)
       P.rect(0, r * 32 + 24, 160, 8, 2)
         .rect(0, r * 32 + 24, 160, 1, 3)
         .rect(0, r * 32 + 30, 160, 2, 1);
     P.rect(0, 0, 2, 64, 2).rect(158, 0, 2, 64, 2);
     for (let i = 0; i < 10; i++) {
-      const q = PRIZES[this.set * 10 + i],
-        own = st.own[q.id] + st.gold[q.id],
+      const q = PRIZES[this.shelfSet * 10 + i],
+        own = state.own[q.id] + state.gold[q.id],
         x = (i % 5) * 32 + 8,
         y = ((i / 5) | 0) * 32 + 8;
       P.stamp(q.px, 16, x, y, own ? c => c : () => 2);
-      if (own) P.pal(x / 8, y / 8, 2, 2, st.gold[q.id] ? 6 : q.pal);
+      if (own) P.pal(x / 8, y / 8, 2, 2, state.gold[q.id] ? 6 : q.pal);
     }
-    if (V.nT > 330) {
-      V.nT = 1;
-      V.cache.clear();
-      V.cache.set('0'.repeat(64), 0);
+    if (ppu.nT > 330) {
+      ppu.nT = 1;
+      ppu.cache.clear();
+      ppu.cache.set('0'.repeat(64), 0);
       return this.page();
     }
     P.to(B, 0, 2);
     this.info();
   },
   info() {
-    const q = PRIZES[this.set * 10 + this.i],
-      B = V.B,
-      o = st.own[q.id],
-      g = st.gold[q.id],
+    const q = PRIZES[this.shelfSet * 10 + this.cursor],
+      B = ppu.B,
+      o = state.own[q.id],
+      g = state.gold[q.id],
       has = o + g;
-    fillT(B, 0, 10, 20, 8);
-    box(B, 0, 10, 20, 8);
-    const P = new Pic(4, 4, has ? (g ? 6 : q.pal) : 7);
-    P.stamp(scale2(q.px, 16), 32, 0, 0, has ? c => c : () => 1);
+    fillTiles(B, 0, 10, 20, 8);
+    drawBox(B, 0, 10, 20, 8);
+    const P = new Picture(4, 4, has ? (g ? 6 : q.pal) : 7);
+    P.stamp(upscale2x(q.px, 16), 32, 0, 0, has ? c => c : () => 1);
     P.to(B, 1, 11);
-    txt(B, 6, 11, has ? q.name : '???', 7, 1);
-    txt(B, 6, 12, RAR[q.rar] + ' ' + ['COMMON', 'UNCOMMON', 'RARE', 'EPIC'][q.rar]);
+    drawText(B, 6, 11, has ? q.name : '???', 7, 1);
+    drawText(B, 6, 12, RARITY_STARS[q.rar] + ' ' + ['COMMON', 'UNCOMMON', 'RARE', 'EPIC'][q.rar]);
     if (has) {
-      txt(B, 6, 13, `OWN ${o}` + (g ? ` GOLD ${g}` : ''), 7, 2);
-      txt(B, 6, 14, 'WORTH $' + price(q.id), 7, 2);
-      txt(B, 1, 15, q.d[0]);
-      txt(B, 1, 16, q.d[1]);
-    } else txt(B, 1, 15, 'Still in the crane');
+      drawText(B, 6, 13, `OWN ${o}` + (g ? ` GOLD ${g}` : ''), 7, 2);
+      drawText(B, 6, 14, 'WORTH $' + price(q.id), 7, 2);
+      drawText(B, 1, 15, q.d[0]);
+      drawText(B, 1, 16, q.d[1]);
+    } else drawText(B, 1, 15, 'Still in the crane');
     say(has ? `${q.name}, own ${has}` : 'Not found yet');
   },
   update() {
-    if (hit.b || hit.start) {
-      sfx('back');
-      return go('hub');
+    if (pressed.b || pressed.start) {
+      playSfx('back');
+      return changeScene('hub');
     }
-    const dx = again('right') - again('left'),
-      dy = hit.down || hit.up;
+    const dx = pressedOrRepeating('right') - pressedOrRepeating('left'),
+      dy = pressed.down || pressed.up;
     if (dx) {
-      let c = (this.i % 5) + dx;
+      let c = (this.cursor % 5) + dx;
       if (c < 0 || c > 4) {
-        this.set = (this.set + dx + 3) % 3;
-        this.i = ((this.i / 5) | 0) * 5 + (dx > 0 ? 0 : 4);
-        sfx('ok');
+        this.shelfSet = (this.shelfSet + dx + 3) % 3;
+        this.cursor = ((this.cursor / 5) | 0) * 5 + (dx > 0 ? 0 : 4);
+        playSfx('ok');
         this.page();
       } else {
-        this.i += dx;
-        sfx('move');
+        this.cursor += dx;
+        playSfx('move');
         this.info();
       }
     }
     if (dy) {
-      this.i = (this.i + 5) % 10;
-      sfx('move');
+      this.cursor = (this.cursor + 5) % 10;
+      playSfx('move');
       this.info();
     }
   },
   draw() {
-    const x = (this.i % 5) * 32 + 5,
-      y = 16 + ((this.i / 5) | 0) * 32 + 4,
-      b = calm ? 0 : (T >> 4) & 1;
+    const x = (this.cursor % 5) * 32 + 5,
+      y = 16 + ((this.cursor / 5) | 0) * 32 + 4,
+      b = reducedMotion ? 0 : (sceneFrames >> 4) & 1;
     cursor(x - b, y - b, 22 + b * 2, 22 + b * 2);
   },
 };
 function cursor(x, y, w, h) {
-  spr(S.corner, x, y, 6);
-  spr(S.corner, x + w - 8, y, 6, true);
-  spr(S.under, x, y + h - 16, 6);
-  spr(S.under, x + w - 8, y + h - 16, 6, true);
+  drawSprite(SPRITES.corner, x, y, 6);
+  drawSprite(SPRITES.corner, x + w - 8, y, 6, true);
+  drawSprite(SPRITES.under, x, y + h - 16, 6);
+  drawSprite(SPRITES.under, x + w - 8, y + h - 16, 6, true);
 }
 
 // --- market -----------------------------------------------------------------------------
-const MK = (SC.market = {
+const market = (SCENES.market = {
   enter() {
-    song('market');
-    prizePals('#0c2c30');
-    setP(V.bp, 7, ['#0c2c30', '#041418', '#38a078', '#f0f8d0']);
-    if (st.mk.h[0].length < 4) for (let i = 0; i < 24; i++) mkTick();
-    this.sel = this.sel || 0;
-    this.off = 0;
-    this.qty = 0;
-    this.sort();
-    const bar = ['#e8f0a0', '#a8c070', '#507830', '#0c2c10'].map(c15),
-      hd = ['#187868', '#063830', '#80d8a0', '#f8fce0'].map(c15),
-      ui = [0, 1, 2, 3].map(i => V.bp[28 + i]);
-    V.hb = (y, cp, r) => {
+    playSong('market');
+    setPrizePalettes('#0c2c30');
+    setPalette(ppu.bp, 7, ['#0c2c30', '#041418', '#38a078', '#f0f8d0']);
+    if (state.mk.h[0].length < 4) for (let i = 0; i < 24; i++) marketTick();
+    this.selected = this.selected || 0;
+    this.scrollTop = 0;
+    this.sellQuantity = 0;
+    this.buildListing();
+    const bar = ['#e8f0a0', '#a8c070', '#507830', '#0c2c10'].map(rgb15),
+      hd = ['#187868', '#063830', '#80d8a0', '#f8fce0'].map(rgb15),
+      ui = [0, 1, 2, 3].map(i => ppu.bp[28 + i]);
+    ppu.hb = (y, cp, r) => {
       if (y === 0) cp.set(hd, 28);
       if (y < 8) r.scy = 255;
       if (y === 8) cp.set(ui, 28);
       if (y === 136) cp.set(bar, 28);
-      if (y >= 136) r.scx = this.sx & 7;
+      if (y >= 136) r.scx = this.tickerScroll & 7;
     };
-    txt(V.B, 1, 0, 'MARKET', 7, 1);
-    box(V.B, 0, 1, 14, 7);
-    box(V.B, 14, 1, 6, 7);
-    this.ch = fixed(60);
+    drawText(ppu.B, 1, 0, 'MARKET', 7, 1);
+    drawBox(ppu.B, 0, 1, 14, 7);
+    drawBox(ppu.B, 14, 1, 6, 7);
+    this.chartTile = reserveTiles(60);
     for (let j = 0; j < 5; j++)
-      for (let i = 0; i < 12; i++) put(V.B, 1 + i, 2 + j, this.ch + j * 12 + i);
-    this.sx = 0;
-    this.str = '';
-    this.tick();
-    this.list();
-    this.show();
-    this.news(true);
+      for (let i = 0; i < 12; i++) putTile(ppu.B, 1 + i, 2 + j, this.chartTile + j * 12 + i);
+    this.tickerScroll = 0;
+    this.tickerText = '';
+    this.drawSellLine();
+    this.drawList();
+    this.drawDetail();
+    this.scrollTicker(true);
   },
-  sort() {
-    this.L = [];
+  buildListing() {
+    this.listing = [];
     for (const p of PRIZES) {
-      if (st.gold[p.id]) this.L.push({ id: p.id, g: 1 });
-      if (st.own[p.id]) this.L.push({ id: p.id, g: 0 });
+      if (state.gold[p.id]) this.listing.push({ id: p.id, g: 1 });
+      if (state.own[p.id]) this.listing.push({ id: p.id, g: 0 });
     }
-    const sp = e => this.n(e) > 1;
-    this.L.sort((a, b) => sp(b) - sp(a) || a.id - b.id);
-    this.sel = clamp(this.sel, 0, Math.max(0, this.L.length - 1));
+    const sp = e => this.copiesOf(e) > 1;
+    this.listing.sort((a, b) => sp(b) - sp(a) || a.id - b.id);
+    this.selected = clamp(this.selected, 0, Math.max(0, this.listing.length - 1));
   },
-  n: e => (e.g ? st.gold : st.own)[e.id],
-  dir(id) {
-    const h = st.mk.h[id],
+  copiesOf: e => (e.g ? state.gold : state.own)[e.id],
+  trendArrow(id) {
+    const h = state.mk.h[id],
       a = h[Math.max(0, h.length - 5)],
       b = price(id);
     return b > a * 1.03 ? '^' : b < a * 0.97 ? '_' : '=';
   },
-  list() {
-    const B = V.B;
-    this.off = clamp(this.off, this.sel - 6, this.sel);
-    fillT(B, 0, 8, 20, 8);
-    if (!this.L.length) {
-      ctr(B, 10, 'NOTHING HERE YET');
-      ctr(B, 12, 'Win a prize first!', 7, 2);
+  drawList() {
+    const B = ppu.B;
+    this.scrollTop = clamp(this.scrollTop, this.selected - 6, this.selected);
+    fillTiles(B, 0, 8, 20, 8);
+    if (!this.listing.length) {
+      drawCentred(B, 10, 'NOTHING HERE YET');
+      drawCentred(B, 12, 'Win a prize first!', 7, 2);
       return;
     }
     for (let r = 0; r < 7; r++) {
-      const e = this.L[r + this.off];
+      const e = this.listing[r + this.scrollTop];
       if (!e) break;
-      const n = this.n(e),
-        on = r + this.off === this.sel,
+      const n = this.copiesOf(e),
+        on = r + this.scrollTop === this.selected,
         s = n > 1 ? 0 : 2;
-      txt(
+      drawText(
         B,
         0,
         8 + r,
@@ -1464,31 +1511,31 @@ const MK = (SC.market = {
         7,
         on ? 0 : s,
       );
-      if (n > 1) txt(B, 12, 8 + r, 'x' + Math.min(99, n - 1), 7, s);
-      txt(B, 15, 8 + r, pad(price(e.id, e.g), 4), 7, s);
-      put(B, 19, 8 + r, glyph(this.dir(e.id), this.dir(e.id) === '^' ? 0 : 2));
+      if (n > 1) drawText(B, 12, 8 + r, 'x' + Math.min(99, n - 1), 7, s);
+      drawText(B, 15, 8 + r, pad(price(e.id, e.g), 4), 7, s);
+      putTile(B, 19, 8 + r, glyph(this.trendArrow(e.id), this.trendArrow(e.id) === '^' ? 0 : 2));
     }
   },
-  show() {
-    const B = V.B,
-      e = this.L[this.sel];
-    fillT(B, 15, 2, 4, 5);
-    for (let i = 0; i < 60; i++) V.bgT[this.ch + i].fill(0);
+  drawDetail() {
+    const B = ppu.B,
+      e = this.listing[this.selected];
+    fillTiles(B, 15, 2, 4, 5);
+    for (let i = 0; i < 60; i++) ppu.bgT[this.chartTile + i].fill(0);
     const dot = (x, y, c) => {
       if (x >= 0 && y >= 0 && x < 96 && y < 40)
-        V.bgT[this.ch + (y >> 3) * 12 + (x >> 3)][(y & 7) * 8 + (x & 7)] = c;
+        ppu.bgT[this.chartTile + (y >> 3) * 12 + (x >> 3)][(y & 7) * 8 + (x & 7)] = c;
     };
     if (!e) return;
     const P = PRIZES[e.id],
-      pic = new Pic(2, 2, e.g ? 6 : P.pal);
+      pic = new Picture(2, 2, e.g ? 6 : P.pal);
     pic.stamp(P.px, 16, 0, 0).to(B, 16, 2);
     const pr = price(e.id, e.g),
-      h = st.mk.h[e.id],
+      h = state.mk.h[e.id],
       b = baseOf(e.id);
-    txt(B, 15, 4, ('$' + pr).padEnd(4));
-    const pc = Math.round((Math.exp(st.mk.x[e.id]) - 1) * 100);
-    txt(B, 15, 5, (pc > 0 ? '+' : '') + pc + '%', 7, pc > 0 ? 0 : 2);
-    txt(B, 15, 6, pc > 25 ? 'SELL' : pc < -15 ? 'WAIT' : 'FAIR', 7, 2);
+    drawText(B, 15, 4, ('$' + pr).padEnd(4));
+    const pc = Math.round((Math.exp(state.mk.x[e.id]) - 1) * 100);
+    drawText(B, 15, 5, (pc > 0 ? '+' : '') + pc + '%', 7, pc > 0 ? 0 : 2);
+    drawText(B, 15, 6, pc > 25 ? 'SELL' : pc < -15 ? 'WAIT' : 'FAIR', 7, 2);
     const lo = Math.min(b * 0.75, ...h),
       hi = Math.max(b * 1.3, ...h),
       Y = v => Math.round(37 - ((v - lo) / (hi - lo)) * 34),
@@ -1506,184 +1553,198 @@ const MK = (SC.market = {
     }
     for (let x = 0; x < 96; x += 4) dot(x, mid, 3);
   },
-  tick() {
-    fillT(V.B, 0, 15, 20, 1);
-    const e = this.L[this.sel];
-    if (this.qty) {
-      const t = quote(e.id, e.g, this.qty);
-      txt(V.B, 0, 15, ` SELL <${this.qty}> FOR $${t}`.slice(0, 20), 7, 1);
-    } else txt(V.B, 0, 16, '');
-    this.hint();
+  drawSellLine() {
+    fillTiles(ppu.B, 0, 15, 20, 1);
+    const e = this.listing[this.selected];
+    if (this.sellQuantity) {
+      const t = quote(e.id, e.g, this.sellQuantity);
+      drawText(ppu.B, 0, 15, ` SELL <${this.sellQuantity}> FOR $${t}`.slice(0, 20), 7, 1);
+    } else drawText(ppu.B, 0, 16, '');
+    this.drawHint();
   },
-  hint() {
-    const e = this.L[this.sel],
-      can = e && this.n(e) > 1;
-    fillT(V.B, 0, 16, 20, 1);
-    txt(
-      V.B,
+  drawHint() {
+    const e = this.listing[this.selected],
+      can = e && this.copiesOf(e) > 1;
+    fillTiles(ppu.B, 0, 16, 20, 1);
+    drawText(
+      ppu.B,
       1,
       16,
-      this.qty ? 'A:SELL  B:CANCEL' : can ? 'A:SELL   B:LEAVE' : 'NO SPARES  B:LEAVE',
+      this.sellQuantity ? 'A:SELL  B:CANCEL' : can ? 'A:SELL   B:LEAVE' : 'NO SPARES  B:LEAVE',
       7,
       2,
     );
   },
-  news(all) {
-    if (all || this.now !== ticker) {
-      this.now = ticker;
-      this.str = ' '.repeat(21) + ticker;
-      this.k = 0;
-      this.sx = 0;
+  scrollTicker(all) {
+    if (all || this.tickerSource !== ticker) {
+      this.tickerSource = ticker;
+      this.tickerText = ' '.repeat(21) + ticker;
+      this.tickerOffset = 0;
+      this.tickerScroll = 0;
     }
     for (let i = 0; i < 21; i++)
-      put(V.B, i, 17, glyph(this.str[(i + this.k) % this.str.length], 0));
+      putTile(
+        ppu.B,
+        i,
+        17,
+        glyph(this.tickerText[(i + this.tickerOffset) % this.tickerText.length], 0),
+      );
   },
-  market() {
-    this.list();
-    this.show();
-    this.tick();
-    if (this.now !== ticker) this.news();
+  refresh() {
+    this.drawList();
+    this.drawDetail();
+    this.drawSellLine();
+    if (this.tickerSource !== ticker) this.scrollTicker();
   },
   update() {
-    if (T % 2 === 0) {
-      this.sx++;
-      if (this.sx % 8 === 0) {
-        this.k++;
-        this.news();
+    if (sceneFrames % 2 === 0) {
+      this.tickerScroll++;
+      if (this.tickerScroll % 8 === 0) {
+        this.tickerOffset++;
+        this.scrollTicker();
       }
     }
-    const e = this.L[this.sel];
-    if (this.qty) {
-      const mx = this.n(e) - 1,
-        d = again('right') + again('up') - again('left') - again('down');
+    const e = this.listing[this.selected];
+    if (this.sellQuantity) {
+      const mx = this.copiesOf(e) - 1,
+        d =
+          pressedOrRepeating('right') +
+          pressedOrRepeating('up') -
+          pressedOrRepeating('left') -
+          pressedOrRepeating('down');
       if (d) {
-        this.qty = clamp(this.qty + d, 1, mx);
-        sfx('move');
-        this.tick();
+        this.sellQuantity = clamp(this.sellQuantity + d, 1, mx);
+        playSfx('move');
+        this.drawSellLine();
       }
-      if (hit.b) {
-        this.qty = 0;
-        sfx('back');
-        this.tick();
+      if (pressed.b) {
+        this.sellQuantity = 0;
+        playSfx('back');
+        this.drawSellLine();
       }
-      if (hit.a) {
-        const n = this.qty,
+      if (pressed.a) {
+        const n = this.sellQuantity,
           t = sell(e.id, e.g, n);
-        (e.g ? st.gold : st.own)[e.id] -= n;
-        st.coins += t;
-        st.earned += t;
-        st.best = Math.max(st.best, t);
-        const h = st.mk.h[e.id];
+        (e.g ? state.gold : state.own)[e.id] -= n;
+        state.coins += t;
+        state.earned += t;
+        state.best = Math.max(state.best, t);
+        const h = state.mk.h[e.id];
         h[h.length - 1] = price(e.id);
-        this.qty = 0;
-        sfx('sell');
+        this.sellQuantity = 0;
+        playSfx('sell');
         save();
         ticker = `Sold ${n} ${PRIZES[e.id].name} for $${t}. ${pick(['Pleasure doing business!', 'A fine trade!', 'Come again!'])}`;
-        this.market();
-        this.burst = 24;
+        this.refresh();
+        this.coinFrames = 24;
         say(ticker);
       }
       return;
     }
-    if (hit.b || hit.start) {
-      sfx('back');
-      return go('hub');
+    if (pressed.b || pressed.start) {
+      playSfx('back');
+      return changeScene('hub');
     }
     if (!e) return;
-    const m = again('down') - again('up');
+    const m = pressedOrRepeating('down') - pressedOrRepeating('up');
     if (m) {
-      this.sel = (this.sel + m + this.L.length) % this.L.length;
-      sfx('move');
-      this.list();
-      this.show();
-      this.tick();
+      this.selected = (this.selected + m + this.listing.length) % this.listing.length;
+      playSfx('move');
+      this.drawList();
+      this.drawDetail();
+      this.drawSellLine();
       say(
-        `${PRIZES[this.L[this.sel].id].name}, price ${price(this.L[this.sel].id, this.L[this.sel].g)}, ${this.n(this.L[this.sel]) - 1} spare`,
+        `${PRIZES[this.listing[this.selected].id].name}, price ${price(this.listing[this.selected].id, this.listing[this.selected].g)}, ${this.copiesOf(this.listing[this.selected]) - 1} spare`,
       );
     }
-    if (hit.a) {
-      if (this.n(e) > 1) {
-        this.qty = 1;
-        sfx('ok');
-        this.tick();
-      } else sfx('no');
+    if (pressed.a) {
+      if (this.copiesOf(e) > 1) {
+        this.sellQuantity = 1;
+        playSfx('ok');
+        this.drawSellLine();
+      } else playSfx('no');
     }
   },
   draw() {
-    money(V.B, 0);
-    if (this.burst > 0) {
-      this.burst--;
+    money(ppu.B, 0);
+    if (this.coinFrames > 0) {
+      this.coinFrames--;
       for (let i = 0; i < 5; i++)
-        spr(S.coin, 128 + Math.sin(i * 2.3) * (24 - this.burst), 40 - (24 - this.burst) + i * 5, 6);
+        drawSprite(
+          SPRITES.coin,
+          128 + Math.sin(i * 2.3) * (24 - this.coinFrames),
+          40 - (24 - this.coinFrames) + i * 5,
+          6,
+        );
     }
   },
 });
 
 // --- all thirty found ----------------------------------------------------------------------
-SC.end = {
+SCENES.end = {
   enter() {
-    song('hub');
-    st.done = true;
+    playSong('hub');
+    state.done = true;
     save();
     const sky = grad('#101040', '#e060a0', 0, 144);
-    setP(V.bp, 7, ['#101040', '#080820', '#f8c840', '#ffffff']);
-    V.hb = (y, cp) => {
+    setPalette(ppu.bp, 7, ['#101040', '#080820', '#f8c840', '#ffffff']);
+    ppu.hb = (y, cp) => {
       cp[28] = sky[y];
     };
-    const p = new Pic(20, 5);
-    for (let i = 0; i < 20; i++) p.set(ri(160), ri(40), 2);
-    p.to(V.B, 0, 0);
-    ctr(V.B, 2, 'ALL 30 FOUND!', 7, 1);
-    ctr(V.B, 4, 'The shelf is full.');
-    ctr(V.B, 14, `${st.plays} PLAYS  ${st.wins} WINS`, 7, 0);
-    ctr(V.B, 15, `$${st.earned} EARNED`);
-    ctr(V.B, 17, 'A:KEEP PLAYING');
+    const p = new Picture(20, 5);
+    for (let i = 0; i < 20; i++) p.set(randomInt(160), randomInt(40), 2);
+    p.to(ppu.B, 0, 0);
+    drawCentred(ppu.B, 2, 'ALL 30 FOUND!', 7, 1);
+    drawCentred(ppu.B, 4, 'The shelf is full.');
+    drawCentred(ppu.B, 14, `${state.plays} PLAYS  ${state.wins} WINS`, 7, 0);
+    drawCentred(ppu.B, 15, `$${state.earned} EARNED`);
+    drawCentred(ppu.B, 17, 'A:KEEP PLAYING');
     say('All thirty prizes found. The shelf is full.');
   },
   update() {
-    if (T > 60 && (hit.a || hit.start)) go('hub');
+    if (sceneFrames > 60 && (pressed.a || pressed.start)) changeScene('hub');
   },
   draw() {
     for (let r = 0; r < 3; r++)
       for (let i = 0; i < 4; i++) {
-        const q = PRIZES[(((T / 192) | 0) * 4 + r * 10 + i * 3) % 30],
-          x = (((r & 1 ? -T : T) / 2 + i * 48 + 1920) % 192) - 16;
-        spr(q.o, x, 44 + r * 22 - Math.abs(Math.sin(T / 12 + i)) * 4, q.pal);
+        const q = PRIZES[(((sceneFrames / 192) | 0) * 4 + r * 10 + i * 3) % 30],
+          x = (((r & 1 ? -sceneFrames : sceneFrames) / 2 + i * 48 + 1920) % 192) - 16;
+        drawSprite(q.o, x, 44 + r * 22 - Math.abs(Math.sin(sceneFrames / 12 + i)) * 4, q.pal);
       }
   },
 };
 
 // --- main loop --------------------------------------------------------------------------------
 function step() {
-  if (trans) {
-    const t = trans;
+  if (transition) {
+    const t = transition;
     t.t++;
-    if (t.t <= 8) V.fade = -t.t / 8;
+    if (t.t <= 8) ppu.fade = -t.t / 8;
     if (t.t === 9) {
-      enter(t.name, t.args);
+      enterScene(t.name, t.args);
     }
-    if (t.t > 9) V.fade = -(1 - (t.t - 9) / 8);
+    if (t.t > 9) ppu.fade = -(1 - (t.t - 9) / 8);
     if (t.t >= 17) {
-      V.fade = 0;
-      trans = null;
+      ppu.fade = 0;
+      transition = null;
     }
   } else scene.update();
-  for (const k in held) if (held[k]) rep[k]++;
-  for (const k in hit) hit[k] = false;
-  T++;
-  if (++mkT >= TICK) {
-    mkT = 0;
-    mkTick();
-    if (scene === MK) {
-      MK.market();
-      sfx('tick');
+  for (const k in held) if (held[k]) heldFrames[k]++;
+  for (const k in pressed) pressed[k] = false;
+  sceneFrames++;
+  if (++marketTimer >= TICK) {
+    marketTimer = 0;
+    marketTick();
+    if (scene === market) {
+      market.refresh();
+      playSfx('tick');
     }
   }
-  if (shown !== st.coins) {
-    const d = st.coins - shown;
-    shown += Math.sign(d) * Math.max(1, Math.abs(d) >> 3);
+  if (shownCoins !== state.coins) {
+    const d = state.coins - shownCoins;
+    shownCoins += Math.sign(d) * Math.max(1, Math.abs(d) >> 3);
   }
-  V.oam = [];
+  ppu.oam = [];
   scene.draw();
   push();
 }

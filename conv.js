@@ -21,28 +21,28 @@ const src = ['art.js', 'engine.js', 'game.js']
   .join('\n');
 const G = (0, eval)(
   src +
-    '\n;({PRIZES,SETS,PP,ART,S,V,SC,st:()=>st,enter,glyph,tile,vreset,scale2,bits,c15,mix15,UI,SONGS,FX,hz,CH,baseOf,box,RAR,HOW,BOOTH})',
+    '\n;({PRIZES,SETS,PRIZE_PALETTES,ART,SPRITES,ppu,SCENES,getState:()=>state,enterScene,glyph,addTile,resetPPU,upscale2x,bits,rgb15,mixColour,UI_COLOURS,SONGS,EFFECTS,noteToHz,CHORDS,baseOf,drawBox,RARITY_STARS,HOW_PAGES,BOOTHS})',
 );
 const {
     PRIZES,
     SETS,
-    PP,
+    PRIZE_PALETTES,
     ART,
-    V,
-    SC,
-    enter,
+    ppu,
+    SCENES,
+    enterScene,
     glyph,
-    scale2,
+    upscale2x,
     bits,
-    c15,
-    mix15,
+    rgb15,
+    mixColour,
     SONGS,
-    FX,
-    hz,
-    CH,
+    EFFECTS,
+    noteToHz,
+    CHORDS,
     baseOf,
   } = G,
-  st = G.st();
+  state = G.getState();
 
 const planes = px => {
   const o = [];
@@ -74,13 +74,13 @@ const arr = (f, name, data, type = 'uint8_t') => {
 };
 
 // Font: plain 0-90, dim 91-181, bold 182-240, box corners and edges 241-248. All in tile bank 1.
-vreset();
+resetPPU();
 const FT = [],
   key = new Map(),
   addF = id => {
-    const k = [...V.bgT[id]].join('');
+    const k = [...ppu.bgT[id]].join('');
     if (!key.has(k)) key.set(k, FT.length);
-    FT.push([...V.bgT[id]]);
+    FT.push([...ppu.bgT[id]]);
   };
 for (const [s, hi] of [
   [0, 122],
@@ -88,8 +88,8 @@ for (const [s, hi] of [
   [1, 90],
 ])
   for (let c = 32; c <= hi; c++) addF(glyph(String.fromCharCode(c), s));
-G.box(V.B, 0, 0, 3, 3);
-for (const i of [0, 1, 2, 32, 34, 64, 65, 66]) addF(V.B.map[i]);
+G.drawBox(ppu.B, 0, 0, 3, 3);
+for (const i of [0, 1, 2, 32, 34, 64, 65, 66]) addF(ppu.B.map[i]);
 arr('font', 'font_tiles', FT.flatMap(planes));
 console.log('font tiles', FT.length);
 
@@ -122,7 +122,7 @@ arr(
   'big',
   'prize_big',
   PRIZES.flatMap(p => {
-    const b = scale2(p.px, 16),
+    const b = upscale2x(p.px, 16),
       o = [];
     for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) o.push(...planes(sub(b, 32, x, y)));
     return o;
@@ -135,12 +135,12 @@ function events(force = []) {
   // [first line] then per event: jump offset, scx, scy, colours x (index,lo,hi), next line
   const cp = new Uint16Array(32),
     rows = [];
-  cp.set(V.bp);
+  cp.set(ppu.bp);
   let prev = null,
     base = null;
   for (let y = 0; y < 144; y++) {
     const r = { scx: 0, scy: 0 };
-    if (V.hb) V.hb(y, cp, r);
+    if (ppu.hb) ppu.hb(y, cp, r);
     if (y === 0) {
       base = [...cp];
       rows.push({ y, r, ch: [] });
@@ -170,11 +170,11 @@ function events(force = []) {
   return { base, out, scy: rows[0].r.scy };
 }
 const shared = {}; // art tiles per screen
-function screen(name, { w = 20, h = 18, layer = V.B, force = [], art = [], keep = null } = {}) {
+function screen(name, { w = 20, h = 18, layer = ppu.B, force = [], art = [], keep = null } = {}) {
   const map = [],
     at = [];
   const id = t => {
-    const px = [...V.bgT[t]],
+    const px = [...ppu.bgT[t]],
       k = px.join('');
     if (key.has(k)) return [key.get(k), 8];
     let i = art.findIndex(a => a.k === k);
@@ -210,27 +210,27 @@ const flush = name => {
   H.push(`#define ${name.toUpperCase()}_N ${a.length}`);
   console.log(name, 'art tiles', a.length);
 };
-const go = (n, ...a) => {
-  enter(n, a);
+const changeScene = (n, ...a) => {
+  enterScene(n, a);
 };
-go('title');
+changeScene('title');
 screen('title', { w: 32, force: [112, 128] });
 flush('title');
-go('how', true);
+changeScene('how', true);
 {
-  SC.how.page = () => {};
-  vreset();
-  G.box(V.B, 0, 0, 20, 18);
+  SCENES.how.page = () => {};
+  resetPPU();
+  G.drawBox(ppu.B, 0, 0, 20, 18);
 }
 screen('how');
 shared.how.length || shared.how.push({ px: Array(64).fill(0) });
 flush('how');
 {
   // hub: everything open, then locked cabinets and shelf stages as patches
-  const own = st.own;
+  const own = state.own;
   for (let i = 0; i < 30; i++) own[i] = 1;
-  go('hub');
-  const pals = [0, 1, 2].map(i => [...V.bp.slice(i * 4, i * 4 + 4)]);
+  changeScene('hub');
+  const pals = [0, 1, 2].map(i => [...ppu.bp.slice(i * 4, i * 4 + 4)]);
   const s = screen('hub', { w: 32, h: 14 });
   const patch = x => {
     const m = [],
@@ -244,17 +244,17 @@ flush('how');
     return [m, a];
   };
   own.fill(0);
-  go('hub');
+  changeScene('hub');
   const [lm, la] = patch(7);
   arr('scr_hub', 'hub_lock_map', lm);
   arr('scr_hub', 'hub_lock_at', la);
-  const grey = [...V.bp.slice(4, 8)];
+  const grey = [...ppu.bp.slice(4, 8)];
   const sm = [],
     order = [0, 2, 6, 10, 12, 16, 20, 22, 26];
   for (const n of [0, 3, 6, 9]) {
     own.fill(0);
     order.slice(0, n).forEach(i => (own[i] = 1));
-    go('hub');
+    changeScene('hub');
     sm.push(...patch(19)[0]);
   }
   arr('scr_hub', 'hub_shelf_map', sm);
@@ -263,17 +263,17 @@ flush('how');
   own.fill(0);
 }
 for (let m = 0; m < 3; m++) {
-  st.pits[m] = Array(10)
+  state.pits[m] = Array(10)
     .fill(0)
     .map(() => ({ id: 0, g: 0, tx: 1, ty: 20 }));
-  const fl = SC.crane.floor;
-  go('crane', m);
+  const fl = SCENES.crane.redrawPit;
+  changeScene('crane', m);
   for (let i = 7 * 32; i < 14 * 32; i++);
   screen('crane' + m, { h: 14 });
   flush('crane' + m);
-  st.pits[m] = [];
+  state.pits[m] = [];
 }
-go('get', 0, 0, 0, false);
+changeScene('get', 0, 0, 0, false);
 {
   const s = screen('win', { h: 11 });
 }
@@ -282,42 +282,42 @@ arr(
   'home',
   'ray_pal',
   [0, 1, 2, 3, 4, 5, 6].flatMap(p => {
-    const c = c15(PP[p][1]);
-    return words([mix15(c, 0, 0.35), c, mix15(c, 32767, 0.35)]);
+    const c = rgb15(PRIZE_PALETTES[p][1]);
+    return words([mixColour(c, 0, 0.35), c, mixColour(c, 32767, 0.35)]);
   }),
 );
-st.own.fill(0);
-st.gold.fill(0);
-go('shelf');
+state.own.fill(0);
+state.gold.fill(0);
+changeScene('shelf');
 for (let i = 0; i < 10; i++);
 {
   const P = PRIZES.map(p => p.px);
   PRIZES.forEach(p => (p.px = Array(256).fill(0)));
-  go('shelf');
+  changeScene('shelf');
   PRIZES.forEach((p, i) => (p.px = P[i]));
   for (const r of [0, 1])
     for (let x = 0; x < 20; x++) {
-      V.B.map[r * 32 + x] = 0;
+      ppu.B.map[r * 32 + x] = 0;
     }
 }
 screen('shelf', { h: 10 });
 flush('shelf');
-go('market');
+changeScene('market');
 {
-  for (let j = 0; j < 5; j++) for (let i = 0; i < 12; i++) V.B.map[(2 + j) * 32 + 1 + i] = 0;
+  for (let j = 0; j < 5; j++) for (let i = 0; i < 12; i++) ppu.B.map[(2 + j) * 32 + 1 + i] = 0;
   for (let y = 0; y < 18; y++)
     for (let x = 0; x < 20; x++)
       if (y > 7 || y === 0 || (x > 14 && x < 19 && y > 1 && y < 7)) {
-        V.B.map[y * 32 + x] = 0;
-        V.B.at[y * 32 + x] = 7;
+        ppu.B.map[y * 32 + x] = 0;
+        ppu.B.at[y * 32 + x] = 7;
       }
 }
 screen('market', { force: [136] });
 shared.market.length || shared.market.push({ px: Array(64).fill(0) });
 flush('market');
-go('end');
+changeScene('end');
 for (let y = 0; y < 18; y++)
-  for (let x = 0; x < 20; x++) if (y > 4 || y === 2 || y === 4) V.B.map[y * 32 + x] = 0;
+  for (let x = 0; x < 20; x++) if (y > 4 || y === 2 || y === 4) ppu.B.map[y * 32 + x] = 0;
 screen('end');
 flush('end');
 
@@ -326,11 +326,11 @@ arr(
   'home',
   'obj_pal',
   words([
-    ...PP.flatMap(p => [0, ...p.map(c15)]),
+    ...PRIZE_PALETTES.flatMap(p => [0, ...p.map(rgb15)]),
     0,
-    c15('#282838'),
-    c15('#a0a8b8'),
-    c15('#f8f8f8'),
+    rgb15('#282838'),
+    rgb15('#a0a8b8'),
+    rgb15('#f8f8f8'),
   ]),
 );
 arr(
@@ -358,7 +358,7 @@ files.desc = [
 ];
 H.push('extern const char prize_desc[60][19];');
 files.desc.push(
-  `const char how_text[36][19] = {${G.HOW.flatMap(h => [h[0], ...h.slice(2), '', '', ''].slice(0, 9)).map(s => JSON.stringify(s))}};`,
+  `const char how_text[36][19] = {${G.HOW_PAGES.flatMap(h => [h[0], ...h.slice(2), '', '', ''].slice(0, 9)).map(s => JSON.stringify(s))}};`,
 );
 H.push('extern const char how_text[36][19];');
 arr(
@@ -389,26 +389,32 @@ arr(
 // Music: hardware frequency registers, one row per eighth note.
 const reg = f => Math.max(0, Math.min(2047, Math.round(2048 - 131072 / f))),
   wreg = f => Math.max(0, Math.round(2048 - 65536 / f)),
-  NN = { C: 0, 'C#': 1, D: 2, E: 4, F: 5, 'F#': 6, G: 7, A: 9, Bb: 10, B: 11 };
+  SEMITONES = { C: 0, 'C#': 1, D: 2, E: 4, F: 5, 'F#': 6, G: 7, A: 9, Bb: 10, B: 11 };
 const DUTY = { 12: 0x00, 25: 0x40, 50: 0x80 };
 Object.entries(SONGS).forEach(([n, s]) => {
   arr(
     'home',
     `sng_${n}_lead`,
-    s.lead.map(x => (x === '.' ? 0 : x === '-' ? 1 : reg(hz(x)))),
+    s.lead.map(x => (x === '.' ? 0 : x === '-' ? 1 : reg(noteToHz(x)))),
     'uint16_t',
   );
   arr(
     'home',
     `sng_${n}_arp`,
-    s.ch.flatMap(c => [reg(hz(CH[c][1] + 4)), reg(hz(CH[c][2] + 4)), reg(hz(CH[c][0] + 5))]),
+    s.ch.flatMap(c => [
+      reg(noteToHz(CHORDS[c][1] + 4)),
+      reg(noteToHz(CHORDS[c][2] + 4)),
+      reg(noteToHz(CHORDS[c][0] + 5)),
+    ]),
     'uint16_t',
   );
   arr(
     'home',
     `sng_${n}_bass`,
     s.ch.flatMap(c =>
-      s.bass.map(k => (k < 0 ? 0 : wreg(hz(CH[c][k] + (NN[CH[c][k]] < 5 ? 3 : 2))))),
+      s.bass.map(k =>
+        k < 0 ? 0 : wreg(noteToHz(CHORDS[c][k] + (SEMITONES[CHORDS[c][k]] < 5 ? 3 : 2))),
+      ),
     ),
     'uint16_t',
   );
@@ -425,7 +431,7 @@ Object.entries(SONGS).forEach(([n, s]) => {
 // Effects: rows of frame, kind (0 end, 1 tone, 2 noise), duty or poly, envelope, register lo, hi, slide per frame.
 const fx = [],
   idx = [];
-Object.entries(FX).forEach(([n, f], k) => {
+Object.entries(EFFECTS).forEach(([n, f], k) => {
   H.push(`#define FX_${n.toUpperCase()} ${k}`);
   idx.push(fx.length);
   let seq = [];
@@ -449,8 +455,8 @@ Object.entries(FX).forEach(([n, f], k) => {
       if (w === 'n')
         fx.push(fr, 2, a > 1.5 ? 0x21 : a > 0.8 ? 0x33 : 0x55, (vol << 4) | pace, 0, 0, 0);
       else {
-        const r = reg(hz(a)),
-          d = b ? Math.max(-127, Math.min(127, Math.round((reg(hz(b)) - r) / len))) : 0;
+        const r = reg(noteToHz(a)),
+          d = b ? Math.max(-127, Math.min(127, Math.round((reg(noteToHz(b)) - r) / len))) : 0;
         fx.push(fr, 1, DUTY[w], (vol << 4) | (b ? 0 : pace), r & 255, r >> 8, d & 255);
         if (b) fx.push(fr + len, 1, DUTY[w], 0x08, 0, 0, 0);
       }

@@ -1,10 +1,10 @@
 // A small picture unit with handheld limits: 160x144, 8 background + 8 sprite palettes of
 // 15-bit colour, 512 background tiles, 40 sprites, 10 sprites per scanline.
-const c15 = h => {
+const rgb15 = h => {
   const n = parseInt(h.slice(1), 16);
   return ((n >> 19) & 31) | (((n >> 11) & 31) << 5) | (((n >> 3) & 31) << 10);
 };
-const mix15 = (a, b, t) => {
+const mixColour = (a, b, t) => {
   let o = 0;
   for (let s = 0; s < 15; s += 5) {
     const x = (a >> s) & 31,
@@ -13,7 +13,7 @@ const mix15 = (a, b, t) => {
   }
   return o;
 };
-const V = {
+const ppu = {
   bgT: Array.from({ length: 512 }, () => new Uint8Array(64)),
   obT: Array.from({ length: 256 }, () => new Uint8Array(64)),
   B: { map: new Uint16Array(1024), at: new Uint8Array(1024) },
@@ -47,24 +47,24 @@ function buildLut(f) {
   }
   lutFade = f;
 }
-const cv = document.getElementById('lcd'),
-  cx = cv.getContext('2d'),
-  img = cx.createImageData(160, 144),
-  buf = new Uint32Array(img.data.buffer);
-const cp = new Uint16Array(32),
+const canvas = document.getElementById('lcd'),
+  canvasContext = canvas.getContext('2d'),
+  frameImage = canvasContext.createImageData(160, 144),
+  frameBuffer = new Uint32Array(frameImage.data.buffer);
+const linePalettes = new Uint16Array(32),
   lineIdx = new Uint8Array(160),
   linePri = new Uint8Array(160);
-function render() {
-  if (lutFade !== V.fade) buildLut(V.fade);
-  cp.set(V.bp);
-  V.maxOam = Math.max(V.maxOam, V.oam.length);
-  const oam = V.oam.slice(0, 40);
+function renderFrame() {
+  if (lutFade !== ppu.fade) buildLut(ppu.fade);
+  linePalettes.set(ppu.bp);
+  ppu.maxOam = Math.max(ppu.maxOam, ppu.oam.length);
+  const oam = ppu.oam.slice(0, 40);
   for (let y = 0; y < 144; y++) {
-    const reg = { scx: V.scx, scy: V.scy };
-    if (V.hb) V.hb(y, cp, reg);
-    const win = y >= V.wy,
-      L = win ? V.W : V.B,
-      sy = win ? y - V.wy : (y + reg.scy) & 255,
+    const reg = { scx: ppu.scx, scy: ppu.scy };
+    if (ppu.hb) ppu.hb(y, linePalettes, reg);
+    const win = y >= ppu.wy,
+      L = win ? ppu.W : ppu.B,
+      sy = win ? y - ppu.wy : (y + reg.scy) & 255,
       sx0 = win ? 0 : reg.scx | 0;
     const row = (sy >> 3) * 32,
       fy = sy & 7,
@@ -73,10 +73,10 @@ function render() {
       const sx = (x + sx0) & 255,
         m = row + (sx >> 3),
         a = L.at[m];
-      const c = V.bgT[L.map[m]][(a & 64 ? 7 - fy : fy) * 8 + (a & 32 ? 7 - (sx & 7) : sx & 7)];
+      const c = ppu.bgT[L.map[m]][(a & 64 ? 7 - fy : fy) * 8 + (a & 32 ? 7 - (sx & 7) : sx & 7)];
       lineIdx[x] = c;
       linePri[x] = a & 128;
-      buf[o + x] = lut[cp[(a & 7) * 4 + c]];
+      frameBuffer[o + x] = lut[linePalettes[(a & 7) * 4 + c]];
     }
     let n = 0;
     const on = [];
@@ -85,55 +85,55 @@ function render() {
         n++;
         if (on.length < 10) on.push(s);
       }
-    if (n > V.maxLine) V.maxLine = n;
+    if (n > ppu.maxLine) ppu.maxLine = n;
     for (let i = on.length - 1; i >= 0; i--) {
       // earlier entries draw on top
       const s = on[i],
         r = y - s.y,
-        t = V.obT[s.t + (r >> 3)];
+        t = ppu.obT[s.t + (r >> 3)];
       for (let k = 0; k < 8; k++) {
         const x = s.x + k;
         if (x < 0 || x > 159) continue;
         const c = t[(r & 7) * 8 + (s.f ? 7 - k : k)];
-        if (c && !(linePri[x] && lineIdx[x])) buf[o + x] = lut[V.op[s.p * 4 + c]];
+        if (c && !(linePri[x] && lineIdx[x])) frameBuffer[o + x] = lut[ppu.op[s.p * 4 + c]];
       }
     }
   }
-  cx.putImageData(img, 0, 0);
+  canvasContext.putImageData(frameImage, 0, 0);
 }
 // --- tiles -------------------------------------------------------------
-function vreset() {
-  V.nT = 1;
-  V.cache.clear();
-  V.bgT[0].fill(0);
-  V.cache.set('0'.repeat(64), 0);
-  for (const L of [V.B, V.W]) {
+function resetPPU() {
+  ppu.nT = 1;
+  ppu.cache.clear();
+  ppu.bgT[0].fill(0);
+  ppu.cache.set('0'.repeat(64), 0);
+  for (const L of [ppu.B, ppu.W]) {
     L.map.fill(0);
     L.at.fill(7);
   }
-  V.scx = V.scy = 0;
-  V.wy = 144;
-  V.hb = null;
-  V.oam = [];
+  ppu.scx = ppu.scy = 0;
+  ppu.wy = 144;
+  ppu.hb = null;
+  ppu.oam = [];
 }
-function tile(px) {
+function addTile(px) {
   const k = Array.prototype.join.call(px, '');
-  let id = V.cache.get(k);
+  let id = ppu.cache.get(k);
   if (id === undefined) {
-    if (V.nT >= 512) throw Error('out of background tiles');
-    id = V.nT++;
-    V.bgT[id].set(px);
-    V.cache.set(k, id);
+    if (ppu.nT >= 512) throw Error('out of background tiles');
+    id = ppu.nT++;
+    ppu.bgT[id].set(px);
+    ppu.cache.set(k, id);
   }
   return id;
 }
-const fixed = n => {
-  const s = V.nT;
-  V.nT += n;
-  for (let i = s; i < V.nT; i++) V.bgT[i].fill(0);
+const reserveTiles = n => {
+  const s = ppu.nT;
+  ppu.nT += n;
+  for (let i = s; i < ppu.nT; i++) ppu.bgT[i].fill(0);
   return s;
 };
-const put = (L, x, y, id, at = 7) => {
+const putTile = (L, x, y, id, at = 7) => {
   const i = (y & 31) * 32 + (x & 31);
   L.map[i] = id;
   L.at[i] = at;
@@ -141,7 +141,7 @@ const put = (L, x, y, id, at = 7) => {
 function glyph(ch, sty) {
   // 0 plain, 1 bold with shadow, 2 dim, 3 inverse
   const k = 'g' + sty + ch;
-  let id = V.cache.get(k);
+  let id = ppu.cache.get(k);
   if (id !== undefined) return id;
   const f = FONT[ch] || FONT['?'],
     p = new Uint8Array(64),
@@ -160,18 +160,18 @@ function glyph(ch, sty) {
             ? 2
             : 0;
     }
-  id = tile(p);
-  V.cache.set(k, id);
+  id = addTile(p);
+  ppu.cache.set(k, id);
   return id;
 }
-const txt = (L, x, y, s, at = 7, sty = 0) => {
-  [...String(s)].forEach((c, i) => put(L, x + i, y, glyph(c, sty), at));
+const drawText = (L, x, y, s, at = 7, sty = 0) => {
+  [...String(s)].forEach((c, i) => putTile(L, x + i, y, glyph(c, sty), at));
 };
-const ctr = (L, y, s, at, sty) => txt(L, (20 - s.length) >> 1, y, s, at, sty);
-const fillT = (L, x, y, w, h, id = 0, at = 7) => {
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put(L, x + i, y + j, id, at);
+const drawCentred = (L, y, s, at, sty) => drawText(L, (20 - s.length) >> 1, y, s, at, sty);
+const fillTiles = (L, x, y, w, h, id = 0, at = 7) => {
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) putTile(L, x + i, y + j, id, at);
 };
-function box(L, x, y, w, h, at = 7) {
+function drawBox(L, x, y, w, h, at = 7) {
   const t = (ex, ey) => {
     const p = new Uint8Array(64);
     for (let j = 0; j < 8; j++)
@@ -182,13 +182,19 @@ function box(L, x, y, w, h, at = 7) {
         const cut = a + b < 3;
         p[j * 8 + i] = cut ? 1 : d === 0 || a + b === 3 ? 1 : d === 1 ? 3 : d === 2 ? 2 : 0;
       }
-    return tile(p);
+    return addTile(p);
   };
   for (let j = 0; j < h; j++)
     for (let i = 0; i < w; i++)
-      put(L, x + i, y + j, t(i ? (i === w - 1 ? 1 : 0) : -1, j ? (j === h - 1 ? 1 : 0) : -1), at);
+      putTile(
+        L,
+        x + i,
+        y + j,
+        t(i ? (i === w - 1 ? 1 : 0) : -1, j ? (j === h - 1 ? 1 : 0) : -1),
+        at,
+      );
 }
-class Pic {
+class Picture {
   // draw freely, then cut into deduplicated tiles with one palette each
   constructor(w, h, pal = 7) {
     this.w = w;
@@ -255,11 +261,11 @@ class Pic {
   to(L, x, y) {
     for (let j = 0; j < this.h; j++)
       for (let i = 0; i < this.w; i++)
-        put(L, x + i, y + j, tile(this.cut(i, j)), this.a[j * this.w + i]);
+        putTile(L, x + i, y + j, addTile(this.cut(i, j)), this.a[j * this.w + i]);
   }
 }
 // EPX scaling keeps curves smooth when art is shown at double size.
-function scale2(px, w) {
+function upscale2x(px, w) {
   const h = px.length / w,
     o = new Array(w * h * 4),
     g = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : px[y * w + x]);
@@ -279,39 +285,40 @@ function scale2(px, w) {
   return o;
 }
 // --- palettes and sprites ----------------------------------------------
-const setP = (P, i, cols) =>
+const setPalette = (P, i, cols) =>
   cols.forEach((c, k) => {
-    if (c) P[i * 4 + k] = typeof c === 'number' ? c : c15(c);
+    if (c) P[i * 4 + k] = typeof c === 'number' ? c : rgb15(c);
   });
-const prizePals = bg => PP.forEach((p, i) => setP(V.bp, i, [bg, ...p]));
-PP.forEach((p, i) => setP(V.op, i, ['#000000', ...p]));
-setP(V.op, 7, ['#000000', '#282838', '#a0a8b8', '#f8f8f8']);
-function upload(px, w, at) {
+const setPrizePalettes = bg => PRIZE_PALETTES.forEach((p, i) => setPalette(ppu.bp, i, [bg, ...p]));
+PRIZE_PALETTES.forEach((p, i) => setPalette(ppu.op, i, ['#000000', ...p]));
+setPalette(ppu.op, 7, ['#000000', '#282838', '#a0a8b8', '#f8f8f8']);
+function uploadSprite(px, w, at) {
   // pixels -> 8x16 objects, returns first tile index
-  const s = at ?? V.nO;
-  if (at === undefined) V.nO += px.length / 64;
-  if (V.nO > 256) throw Error('out of sprite tiles');
+  const s = at ?? ppu.nO;
+  if (at === undefined) ppu.nO += px.length / 64;
+  if (ppu.nO > 256) throw Error('out of sprite tiles');
   const h = px.length / w;
   let n = s;
   for (let r = 0; r < h; r += 16)
     for (let c = 0; c < w; c += 8) {
       for (let j = 0; j < 16; j++)
-        for (let i = 0; i < 8; i++) V.obT[n + (j >> 3)][(j & 7) * 8 + i] = px[(r + j) * w + c + i];
+        for (let i = 0; i < 8; i++)
+          ppu.obT[n + (j >> 3)][(j & 7) * 8 + i] = px[(r + j) * w + c + i];
       n += 2;
     }
   return s;
 }
-const S = {};
+const SPRITES = {};
 for (const k in ART) {
   const px = bits(ART[k][1], ART[k][0]);
-  S[k] = { t: upload(px, ART[k][0]), n: ART[k][0] / 8 };
+  SPRITES[k] = { t: uploadSprite(px, ART[k][0]), n: ART[k][0] / 8 };
 }
-PRIZES.forEach(p => (p.o = { t: upload(p.px, 16), n: 2 }));
-S.big = { t: V.nO, n: 4 };
-V.nO += 16;
-function spr(s, x, y, p, f = false) {
+PRIZES.forEach(p => (p.o = { t: uploadSprite(p.px, 16), n: 2 }));
+SPRITES.big = { t: ppu.nO, n: 4 };
+ppu.nO += 16;
+function drawSprite(s, x, y, p, f = false) {
   for (let i = 0; i < s.n; i++)
-    V.oam.push({
+    ppu.oam.push({
       x: Math.round(x) + i * 8,
       y: Math.round(y),
       t: s.t + (f ? s.n - 1 - i : i) * 2,
@@ -319,38 +326,44 @@ function spr(s, x, y, p, f = false) {
       f,
     });
 }
-function bigSpr(x, y, p) {
+function drawBigSprite(x, y, p) {
   for (let i = 0; i < 8; i++)
-    V.oam.push({ x: x + (i % 4) * 8, y: y + (i >> 2) * 16, t: S.big.t + i * 2, p, f: false });
+    ppu.oam.push({
+      x: x + (i % 4) * 8,
+      y: y + (i >> 2) * 16,
+      t: SPRITES.big.t + i * 2,
+      p,
+      f: false,
+    });
 }
-const loadBig = id => upload(scale2(PRIZES[id].px, 16), 32, S.big.t);
+const loadBig = id => uploadSprite(upscale2x(PRIZES[id].px, 16), 32, SPRITES.big.t);
 
 // --- sound: two pulses, a wave channel and noise -------------------------
-const A = { ctx: null, next: 0, step: 0, song: null, music: true, sfx: true };
+const audio = { ctx: null, next: 0, step: 0, song: null, music: true, sfx: true };
 function audioOn() {
-  if (A.ctx) {
-    if (A.ctx.state === 'suspended') A.ctx.resume().catch(() => {});
+  if (audio.ctx) {
+    if (audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
     return;
   }
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return;
   try {
-    A.ctx = new C();
+    audio.ctx = new C();
   } catch {
     return;
   }
-  const c = A.ctx,
+  const c = audio.ctx,
     N = 32;
-  A.out = c.createGain();
-  A.out.gain.value = 0.32;
+  audio.out = c.createGain();
+  audio.out.gain.value = 0.32;
   const lp = c.createBiquadFilter();
   lp.type = 'lowpass';
   lp.frequency.value = 9000;
-  A.out.connect(lp).connect(c.destination);
-  A.mus = c.createGain();
-  A.mus.connect(A.out);
-  A.fx = c.createGain();
-  A.fx.connect(A.out);
+  audio.out.connect(lp).connect(c.destination);
+  audio.mus = c.createGain();
+  audio.mus.connect(audio.out);
+  audio.fx = c.createGain();
+  audio.fx.connect(audio.out);
   const pulse = d => {
     const re = new Float32Array(N),
       im = new Float32Array(N);
@@ -360,10 +373,10 @@ function audioOn() {
     }
     return c.createPeriodicWave(re, im);
   };
-  A.w = { 12: pulse(0.125), 25: pulse(0.25), 50: pulse(0.5) };
+  audio.w = { 12: pulse(0.125), 25: pulse(0.25), 50: pulse(0.5) };
   const re = new Float32Array(8),
     im = new Float32Array([0, 1, 0.35, 0.12, 0, 0.05, 0, 0]);
-  A.w.wave = c.createPeriodicWave(re, im);
+  audio.w.wave = c.createPeriodicWave(re, im);
   const b = c.createBuffer(1, 32768, 44100),
     d = b.getChannelData(0);
   let r = 0x7fff; // 15-bit shift register
@@ -374,10 +387,10 @@ function audioOn() {
     }
     d[i] = r & 1 ? 0.6 : -0.6;
   }
-  A.nb = b;
-  A.next = c.currentTime + 0.1;
+  audio.nb = b;
+  audio.next = c.currentTime + 0.1;
 }
-const NN = {
+const SEMITONES = {
   C: 0,
   'C#': 1,
   D: 2,
@@ -392,12 +405,12 @@ const NN = {
   Bb: 10,
   B: 11,
 };
-const hz = n => {
+const noteToHz = n => {
   if (typeof n === 'number') return n;
   const m = /^([A-G][#b]?)(\d)$/.exec(n);
-  return 440 * 2 ** ((NN[m[1]] - 9) / 12 + +m[2] - 4);
+  return 440 * 2 ** ((SEMITONES[m[1]] - 9) / 12 + +m[2] - 4);
 };
-function env(g, t, v, len) {
+function applyEnvelope(g, t, v, len) {
   // stepped volume, 15 levels
   const n = 6;
   for (let i = 0; i < n; i++)
@@ -405,28 +418,28 @@ function env(g, t, v, len) {
   g.gain.setValueAtTime(0, t + len);
 }
 function tone(bus, w, f, t, len, v, f2) {
-  const o = A.ctx.createOscillator(),
-    g = A.ctx.createGain();
-  o.setPeriodicWave(A.w[w]);
-  o.frequency.setValueAtTime(hz(f), t);
-  if (f2) o.frequency.linearRampToValueAtTime(hz(f2), t + len);
-  env(g, t, v, len);
+  const o = audio.ctx.createOscillator(),
+    g = audio.ctx.createGain();
+  o.setPeriodicWave(audio.w[w]);
+  o.frequency.setValueAtTime(noteToHz(f), t);
+  if (f2) o.frequency.linearRampToValueAtTime(noteToHz(f2), t + len);
+  applyEnvelope(g, t, v, len);
   o.connect(g).connect(bus);
   o.start(t);
   o.stop(t + len + 0.02);
 }
-function hiss(bus, t, len, v, rate) {
-  const s = A.ctx.createBufferSource(),
-    g = A.ctx.createGain();
-  s.buffer = A.nb;
+function noise(bus, t, len, v, rate) {
+  const s = audio.ctx.createBufferSource(),
+    g = audio.ctx.createGain();
+  s.buffer = audio.nb;
   s.loop = true;
   s.playbackRate.value = rate;
-  env(g, t, v, len);
+  applyEnvelope(g, t, v, len);
   s.connect(g).connect(bus);
   s.start(t);
   s.stop(t + len + 0.02);
 }
-const CH = {
+const CHORDS = {
   C: ['C', 'E', 'G'],
   Am: ['A', 'C', 'E'],
   F: ['F', 'A', 'C'],
@@ -470,50 +483,57 @@ for (const s of Object.values(SONGS)) {
   s.ch = s.ch.split(' ');
   if (s.lead.length !== 64) console.warn('song length', s.lead.length);
 }
-function song(n) {
-  if (A.song !== SONGS[n]) {
-    A.song = SONGS[n] || null;
-    A.step = 0;
-    if (A.ctx) A.next = A.ctx.currentTime + 0.08;
+function playSong(n) {
+  if (audio.song !== SONGS[n]) {
+    audio.song = SONGS[n] || null;
+    audio.step = 0;
+    if (audio.ctx) audio.next = audio.ctx.currentTime + 0.08;
   }
 }
-function music() {
-  if (!A.ctx || A.ctx.state !== 'running') return;
-  const s = A.song,
-    now = A.ctx.currentTime;
-  if (!s || !A.music) {
-    A.next = now + 0.05;
+function updateMusic() {
+  if (!audio.ctx || audio.ctx.state !== 'running') return;
+  const s = audio.song,
+    now = audio.ctx.currentTime;
+  if (!s || !audio.music) {
+    audio.next = now + 0.05;
     return;
   }
-  if (A.next < now - 0.3) A.next = now + 0.05;
-  while (A.next < now + 0.12) {
+  if (audio.next < now - 0.3) audio.next = now + 0.05;
+  while (audio.next < now + 0.12) {
     const e = 30 / s.bpm,
-      i = A.step % 64,
-      t = A.next,
-      c = CH[s.ch[i >> 3]],
+      i = audio.step % 64,
+      t = audio.next,
+      c = CHORDS[s.ch[i >> 3]],
       k = i & 7,
       n = s.lead[i];
     if (n !== '.' && n !== '-') {
       let l = 1;
       while (s.lead[(i + l) % 64] === '-') l++;
-      tone(A.mus, s.w, n, t, e * l * 0.9, 0.3);
+      tone(audio.mus, s.w, n, t, e * l * 0.9, 0.3);
     }
     if (k & 1) {
-      tone(A.mus, 25, c[1] + 4, t, e * 0.22, 0.13);
-      tone(A.mus, 25, c[2] + 4, t + e * 0.25, e * 0.22, 0.13);
-      tone(A.mus, 25, c[0] + 5, t + e * 0.5, e * 0.3, 0.13);
+      tone(audio.mus, 25, c[1] + 4, t, e * 0.22, 0.13);
+      tone(audio.mus, 25, c[2] + 4, t + e * 0.25, e * 0.22, 0.13);
+      tone(audio.mus, 25, c[0] + 5, t + e * 0.5, e * 0.3, 0.13);
     }
     if (s.bass[k] >= 0)
-      tone(A.mus, 'wave', c[s.bass[k]] + (NN[c[s.bass[k]]] < 5 ? 3 : 2), t, e * 0.85, 0.6);
+      tone(
+        audio.mus,
+        'wave',
+        c[s.bass[k]] + (SEMITONES[c[s.bass[k]]] < 5 ? 3 : 2),
+        t,
+        e * 0.85,
+        0.6,
+      );
     const h = s.hat[k];
-    if (h === 'x') hiss(A.mus, t, 0.03, 0.12, 2);
-    if (h === 's') hiss(A.mus, t, 0.09, 0.25, 0.8);
-    A.step++;
-    A.next += e;
+    if (h === 'x') noise(audio.mus, t, 0.03, 0.12, 2);
+    if (h === 's') noise(audio.mus, t, 0.09, 0.25, 0.8);
+    audio.step++;
+    audio.next += e;
   }
 }
 // Each effect: [wave, note, start, length, volume, slide-to]
-const FX = {
+const EFFECTS = {
   move: [['50', 'E5', 0, 0.04, 0.25]],
   ok: [
     ['50', 'G5', 0, 0.05, 0.35],
@@ -565,21 +585,21 @@ const FX = {
   epic: 'C5 E5 G5 C6 . G5 C6 E6 . C6 E6 G6 - - -'.split(' '),
   lose: 'E4 D#4 D4 C#4 - -'.split(' '),
 };
-function sfx(n) {
-  if (!A.ctx || !A.sfx || A.ctx.state !== 'running') return;
-  const f = FX[n],
-    t = A.ctx.currentTime + 0.005;
+function playSfx(n) {
+  if (!audio.ctx || !audio.sfx || audio.ctx.state !== 'running') return;
+  const f = EFFECTS[n],
+    t = audio.ctx.currentTime + 0.005;
   if (typeof f[0] === 'string') {
     const e = n === 'lose' ? 0.13 : 0.085;
     f.forEach((x, i) => {
       if (x === '.' || x === '-') return;
       let l = 1;
       while (f[i + l] === '-') l++;
-      tone(A.fx, '50', x, t + i * e, e * l * 0.95, 0.4);
-      if (n !== 'lose') tone(A.fx, '25', hz(x) * 0.75, t + i * e, e * l * 0.95, 0.2);
+      tone(audio.fx, '50', x, t + i * e, e * l * 0.95, 0.4);
+      if (n !== 'lose') tone(audio.fx, '25', noteToHz(x) * 0.75, t + i * e, e * l * 0.95, 0.2);
     });
     return;
   }
   for (const [w, a, s, l, v, b] of f)
-    w === 'n' ? hiss(A.fx, t + s, l, v, a) : tone(A.fx, w, a, t + s, l, v, b);
+    w === 'n' ? noise(audio.fx, t + s, l, v, a) : tone(audio.fx, w, a, t + s, l, v, b);
 }
