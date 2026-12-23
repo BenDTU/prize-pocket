@@ -942,11 +942,12 @@ const crane = (SCENES.crane = {
       .rect(8, 30, 26, 2, 3)
       .rect(32, 30, 2, 26, 3)
       .rect(33, 30, 1, 26, 1)
-      .rect(8, 46, 26, 10, 2)
-      .rect(8, 46, 26, 2, 3)
+      // Front lip. It must start on a tile boundary (y 48): only that tile row draws over sprites.
+      .rect(8, 48, 26, 8, 2)
+      .rect(8, 48, 26, 2, 3)
       .rect(8, 55, 26, 1, 1);
     for (let i = 0; i < 3; i++)
-      F.rect(18 - i * 2 + 0, 50 + i, 1, 1, 3).rect(18 + i * 2, 50 + i, 1, 1, 3);
+      F.rect(18 - i * 2 + 0, 51 + i, 1, 1, 3).rect(18 + i * 2, 51 + i, 1, 1, 3);
     for (let i = 1; i < 5; i++) pr[6 * 20 + i] = 128;
     for (const q of [...state.pits[this.machine]].sort((a, b) => a.ty - b.ty)) {
       const P = PRIZES[q.id],
@@ -1241,7 +1242,8 @@ const crane = (SCENES.crane = {
     if (f.in) {
       f.x += (CHUTE_X - f.x) * 0.2;
       f.g += (CHUTE_DEPTH - f.g) * 0.2;
-      if (f.h < -14) {
+      // Stop before the prize drops further than the panel's solid top border can hide
+      if (f.h < -9) {
         this.prizeWon = f.q;
         this.wonByBounce = f.lucky;
         this.dropped = false;

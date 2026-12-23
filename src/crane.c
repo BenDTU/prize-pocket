@@ -244,7 +244,8 @@ static void update_falling(void) {
     if (over_chute) {
         fall_x += (FIXED(20) - fall_x) / 5;
         fall_depth += (FIXED(104) - fall_depth) / 5;
-        if (fall_height < FIXED(-14)) {
+        // Stop before the prize drops further than the panel's solid top border can hide
+        if (fall_height < FIXED(-9)) {
             prize_won = 1;
             dropped = 0;
             falling = 0;
