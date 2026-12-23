@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prize Pocket</title>
+<meta name="claude:search" content="Prize Pocket is a crane game in the style of an 8-bit colour handheld. Steer a claw over plush toys and snacks, win them for a 30-piece collection, then sell duplicates on a market whose prices rise and fall. Also called a claw machine, UFO catcher or arcade prize game, with pixel art, chiptune music and on-screen buttons.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700&display=swap">
+<style>
+:root{color-scheme:light;--px:2px;--ground:#f5b62e;--shell:#15797d;--lit:#2b9a9b;--dark:#0c4f55;--plum:#1c1430;--hot:#f2545b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--ground) var(--bag,none) center/288px;image-rendering:pixelated;color:var(--plum);font:700 14px/1.4 Nunito,system-ui,sans-serif;display:grid;place-items:center;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.shell{display:grid;grid-template:"lcd lcd lcd" auto "pad . ab" auto "sys sys sys" auto / auto 1fr auto;gap:18px 0;padding:14px 14px 18px;border-radius:26px 26px 26px 72px;background:var(--shell);box-shadow:inset 0 3px 0 var(--lit),inset 0 -6px 0 var(--dark),0 10px 0 #b67a10}
+.lcd{grid-area:lcd;background:var(--plum);border-radius:14px 14px 14px 40px;padding:14px 16px 8px;box-shadow:inset 0 3px 0 #0d081a}
+.glass{position:relative;width:calc(var(--px)*160);height:calc(var(--px)*144);margin:auto}
+canvas{display:block;width:100%;height:100%;image-rendering:pixelated;outline:0;background:#000}
+.grid::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#0000 82%,#00000021 0) 0 0/100% var(--px),linear-gradient(90deg,#0000 82%,#00000021 0) 0 0/var(--px) 100%}
+canvas:focus-visible{box-shadow:0 0 0 3px var(--hot)}
+.name{display:flex;align-items:center;gap:9px;justify-content:center;padding-top:6px}
+h1{margin:0;font:400 20px/1.2 "Lilita One",system-ui,sans-serif;color:#fff4d8;letter-spacing:.02em}
+.led{width:9px;height:9px;border-radius:9px;background:var(--hot);box-shadow:0 0 0 3px #f2545b44}
+button{appearance:none;border:0;padding:0;font:inherit;color:inherit;touch-action:none;cursor:pointer}
+#pad{grid-area:pad;position:relative;width:132px;height:132px;touch-action:none;cursor:pointer;border-radius:50%;background:var(--dark);align-self:center;margin-left:4px}
+#pad::before,#pad::after{content:"";position:absolute;background:var(--plum);border-radius:8px;box-shadow:inset 0 3px 0 #3a2d5c}
+#pad::before{left:10px;right:10px;top:46px;height:40px}#pad::after{top:10px;bottom:10px;left:46px;width:40px;clip-path:inset(0 round 8px)}
+#pad i{position:absolute;z-index:1;width:12px;height:12px;background:#6d5a9c;clip-path:polygon(50% 10%,100% 90%,0 90%)}
+#pad .u{left:60px;top:20px}#pad .d{left:60px;bottom:20px;rotate:180deg}#pad .l{left:20px;top:60px;rotate:-90deg}#pad .r{right:20px;top:60px;rotate:90deg}
+#pad.up .u,#pad.down .d,#pad.left .l,#pad.right .r{background:#ffd45e}
+.ab{grid-area:ab;position:relative;width:148px;height:120px;align-self:center}
+.ab button{position:absolute;width:66px;height:66px;border-radius:50%;background:var(--hot);color:#fff4d8;font:400 26px/1 "Lilita One",system-ui,sans-serif;box-shadow:inset 0 4px 0 #ff8c86,inset 0 -5px 0 #b22e42,0 0 0 5px var(--dark)}
+.ab [data-k=a]{right:6px;top:4px}.ab [data-k=b]{left:4px;bottom:4px}
+.ab button.on{box-shadow:inset 0 4px 0 #b22e42,0 0 0 5px var(--dark);translate:0 2px}
+.sys{grid-area:sys;display:flex;justify-content:center;gap:14px}
+.sys button{height:44px;padding:0 4px;color:#d9f3e6;display:grid;gap:5px;justify-items:center;background:none;font-size:13px;line-height:1}
+.sys button::before{content:"";width:58px;height:15px;border-radius:9px;background:var(--plum);box-shadow:inset 0 3px 0 #3a2d5c,0 0 0 4px var(--dark);margin-top:5px}
+.sys button.on::before{background:#ffd45e}
+.keys{display:none;margin:20px 0 0;text-align:center;color:#4a2b00}
+@media(pointer:fine) and (min-height:521px){.keys{display:block}}
+.land{grid-template:"pad lcd ab" 1fr "sys lcd ab" auto / clamp(118px,19vw,210px) auto clamp(118px,19vw,210px);gap:0 0;border-radius:44px;padding:12px 10px 16px}
+.land .lcd{grid-row:1/3}.land #pad{justify-self:center;margin:0}.land .ab{justify-self:center;grid-row:1/3}.land .sys{align-self:end;padding-bottom:2px;gap:8px}
+@media(max-width:700px){.land #pad{scale:.86}.land .ab{scale:.78}}
+#say{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <div class="shell">
+    <div class="lcd">
+      <div class="glass grid"><canvas id="lcd" width="160" height="144" tabindex="0" role="application" aria-label="Prize Pocket game screen"></canvas></div>
+      <div class="name"><span class="led"></span><h1>Prize Pocket</h1></div>
+    </div>
+    <div id="pad" aria-hidden="true"><i class="u"></i><i class="d"></i><i class="l"></i><i class="r"></i></div>
+    <div class="ab"><button data-k="b" tabindex="-1" aria-label="B button">B</button><button data-k="a" tabindex="-1" aria-label="A button">A</button></div>
+    <div class="sys"><button data-k="select" tabindex="-1">Select</button><button data-k="start" tabindex="-1">Start</button></div>
+  </div>
+  <p class="keys">Arrow keys to move, X for A, Z for B, Enter for Start. Gamepads work too.</p>
+</main>
+<div id="say" aria-live="polite"></div>
+<script src="art.js"></script>
+<script src="engine.js"></script>
+<script src="game.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

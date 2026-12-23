@@ -1,0 +1,7 @@
+gen/
+obj/
+tk/
+*.map
+*.noi
+*.ihx
+*.sav
